@@ -1,0 +1,12 @@
+[package]
+name = "simplepdf-core"
+version = "0.1.0"
+edition = "2021"
+[lib]
+crate-type = ["staticlib", "rlib"]
+[dependencies]
+lopdf = { version = "=0.38.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+sha2 = "0.10"

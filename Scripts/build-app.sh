@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+export MACOSX_DEPLOYMENT_TARGET=14.0
+cargo build --locked --release --manifest-path Core/Cargo.toml
+swift build -c release
+bin=$(swift build -c release --show-bin-path)
+mkdir -p dist
+staging=$(mktemp -d dist/.stage.XXXXXX)
+trap 'rm -rf "$staging"' EXIT
+app="$staging/SimplePDF.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp Info.plist "$app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :SimplePDFBuildID string $(uuidgen)" "$app/Contents/Info.plist"
+cp "$bin/SimplePDF" "$app/Contents/MacOS/"
+ditto "$bin/SimplePDF_SimplePDF.bundle" "$app/Contents/Resources/SimplePDF_SimplePDF.bundle"
+swift Scripts/make-icon.swift Sources/SimplePDF/Resources/OpenSpread/burgundy.png "$app/Contents/Resources/SimplePDF.icns"
+if [ -n "${GOOGLE_DESKTOP_CONFIG:-}" ]; then
+    cp "$GOOGLE_DESKTOP_CONFIG" "$app/Contents/Resources/google-desktop.json"
+elif [ -f dist/SimplePDF.app/Contents/Resources/google-desktop.json ]; then
+    cp dist/SimplePDF.app/Contents/Resources/google-desktop.json "$app/Contents/Resources/"
+fi
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+swift Scripts/publish-app.swift "$app" dist/SimplePDF.app
+
+install_dir="$HOME/Applications"
+mkdir -p "$install_dir"
+install_stage=$(mktemp -d "$install_dir/.simplepdf.XXXXXX")
+trap 'rm -rf "$staging" "$install_stage"' EXIT
+ditto dist/SimplePDF.app "$install_stage/SimplePDF.app"
+codesign --verify --deep --strict "$install_stage/SimplePDF.app"
+swift Scripts/publish-app.swift "$install_stage/SimplePDF.app" "$install_dir/SimplePDF.app"

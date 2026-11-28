@@ -1,0 +1,79 @@
+# SimplePDF for macOS
+
+A local-first reader for macOS 14 and later. AppKit and SwiftUI provide the interface, Apple PDFKit displays and selects text, and the shared Rust library in `Core` writes all document revisions using lopdf. The library has no Apple framework dependencies.
+
+## Run
+
+Build with a current macOS SDK, Swift, and stable Rust/Cargo. The official Rust toolchain distributed through rustup supports the app’s macOS 14 deployment target.
+
+```sh
+Scripts/build-app.sh
+open "$HOME/Applications/SimplePDF.app"
+```
+
+The script creates an ad-hoc-signed app for the build machine’s architecture and installs it in `~/Applications`. Run the regression suite with `Scripts/test.sh`. Its loopback network tests use Python 3, Node.js, and curl. For independent reader checks, run `python3 Scripts/verify-pdf.py` with PyMuPDF, qpdf, and Poppler installed.
+
+## Reading and editing
+
+- **⌘T** opens Recents in a new tab. **⌘N** opens Recents in a separate window. **Resume** and **⌘O** open the PDF in the current Recents tab. From a reader, **⌘O** opens another PDF alongside it. Opening a PDF that is already open focuses its existing tab. **⌘L** shows the library.
+- Select text to open the annotation palette. Choose a swatch or **Custom…**, then Highlight, Underline, or Strikethrough. Hover over an existing text mark to see the marked lines. Click it to change its color or style, edit its comment, or delete it.
+- Use **Add Text** or **Add Image**, drag the new object to move it, and drag its lower-right handle to resize it. Double-click added text to edit it.
+- Drop a page, PDF, or image between thumbnails. Within the same PDF a page moves. Across windows a page is copied. Photos fit the adjacent page’s dimensions. Use a thumbnail’s context menu to delete a page.
+- In **Bookmarks**, search by title to reveal matches and their parent bookmarks. Clear the search to restore the expanded branches. Destination page numbers appear beside titles. Use **Add Bookmark…** to create an entry or the context menu to rename, reorder, nest, retarget, or delete it.
+- **⌘S** writes edits to the PDF. A dot marks unsaved edits. Closing prompts to save, discard, or keep editing.
+- Settings offers system, light, and dark color modes, four Feedbasket palettes, and native toolbar appearances. Liquid Glass requires macOS 26 or later. Regular selects a compactly styled conventional toolbar. macOS controls system sheets and accessibility effects. Dark page rendering is display-only and affects embedded images.
+
+## Connect Google Drive
+
+Local PDFs work without setup. To enable Google sign-in for your own build, enable the Drive API in your Google Cloud project, configure its OAuth consent screen, and download a **Desktop app** OAuth client JSON. Bundle this configuration at build time. Readers then select Sign in with Google and continue in their browser. Builds without a bundled client support local reading and display Drive as unavailable.
+
+```sh
+GOOGLE_DESKTOP_CONFIG=/path/to/desktop-client.json Scripts/build-app.sh
+```
+
+The app opens Google’s sign-in page using a loopback callback and PKCE. It stores the refresh token in macOS Keychain. The Drive file browser requests Drive access to list and edit existing PDFs, plus the app-data scope for private reading positions. A publicly distributed OAuth client may require Google verification. Sign-out disconnects sync and keeps the local cache. Previously opened Drive PDFs remain accessible through Recents.
+
+## Offline and sync behavior
+
+The local library lives under `~/Library/Application Support/SimplePDF`. Drive documents have a working PDF, a baseline, and sync metadata in separate directories keyed by account and Drive file ID. A saved working file that differs from its baseline is a durable pending upload. The app checks open Drive documents periodically and retries pending work on launch and while running.
+
+Before uploading to a real PDF, the app tests a deliberately stale write on a temporary file in its private app-data folder. The server must reject the upload with HTTP 412. Uploads of actual documents use the ETag returned by the Drive v2 files resource. If the server ignores the condition, the app preserves the local edit and reports the issue. Use **Google Drive → Refresh** or **File → Sync Now** to retry.
+
+Concurrent edits are reconciled against the saved baseline. The merge matches page content and geometry, identifies app-created annotations by a persistent PDF dictionary key, and checks bookmark destinations. It can combine independent edits, including markup on a page shifted by a page insertion. Ambiguous matches, incompatible structure changes, or overlapping edits bring up two previews and a choice of versions. A PDF with unsaved in-window edits is refreshed after save or discard.
+
+## Incremental PDF saves
+
+**Save** appends PDF objects, cross-reference information, and a trailer that points to the previous revision. On APFS the app clones the existing file, checks the exact base bytes, writes and flushes the new suffix, then atomically replaces the working file. Other filesystems can require a local copy. The editor still parses the working document in memory. Encrypted documents can be opened with PDFKit and currently support reading only. Incremental revisions retain earlier file contents, including deleted pages.
+
+Highlights, underlines, and strikeouts are standard markup annotations with selection coordinates, colors, identifiers, and appearance streams. Bookmarks use the PDF outline tree. Text/image annotations, thumbnail insertions, and conflict merges use the same writer. The core exposes a C interface in `Sources/CSimplePDF/include/core.h` so another native app can call it.
+
+When a page is deleted, bookmarks, internal links and named destinations move to the next surviving page (the previous page when deleting the last one). Moving a page keeps its original destinations. Copied internal links retain targets included in the copy; a link to an unselected source page becomes inactive in the copy. Imported AcroForm fields retain their hierarchy and values, with numbered names for collisions. Unsupported XFA, signature, calculation and incompatible resource cases fail the import before it changes the working PDF.
+
+Library updates that encounter a SQLite lock stay available to the reader, are journaled locally and retried in the background and on restart. A reader without local navigation resumes at a newer remote position on a later sync.
+
+## Low-bandwidth Google Drive saves
+
+The default Drive client publishes the complete PDF after each explicit save. To send only the revision from the device, configure the included Google Apps Script. The script reads the current PDF inside Google, verifies its length and checksum, appends the revision, and writes the complete file to Drive with an ETag precondition. The file stays readable by other apps after every successful save. The script keeps no separate document database.
+
+1. Create a standalone Apps Script project in the same standard Google Cloud project as the desktop OAuth client. Enable the Apps Script API there.
+2. Use `Cloud/DriveRevision/Code.gs` and its `appsscript.json` manifest. Deploy as an **API executable**. The supplied manifest limits execution to the deploying user.
+3. Add the deployment ID as `simplepdf_delta_deployment` inside the existing `installed` object of the desktop OAuth client JSON. Sign in with that configuration so Google grants the script’s external-request scope. Existing direct-sync credentials continue to work.
+4. In **Settings → Google Drive**, the session counter reports HTTP request bodies and headers, including metadata, sync token refreshes, and the conditional-write check. Local-only editing sends zero document bytes.
+
+The client sends an exact-prefix append of up to 1 MiB to the script. Above a 32 MiB base it sends the suffix and a SHA-256 digest per 4 MiB range. The script reads and verifies those ranges inside Google and uses a resumable upload. It first tests a concurrent overwrite during finalization on its own disposable file. A server that fails that check never receives a resumable write to the user's PDF. Update the API executable to the version that includes `appendLargeRevision` and the app-data scope.
+
+Large direct uploads and full-file fallbacks from delta mode stay queued on the Mac. The Drive library and Google Drive settings show the filename, size, and a one-revision upload button. **Sync Now** retries delta sync. Only the full-upload button authorizes a full transfer for that file and remote version. Reading-position sync is independent of a queued full upload. Script deployment and OAuth authorization are per Google project. See [Google’s executable deployment requirements](https://developers.google.com/apps-script/api/how-tos/execute) and [scripts.run](https://developers.google.com/apps-script/api/reference/rest/v1/scripts/run).
+
+## Reproducing the transfer measurement
+
+`Scripts/test.sh` runs the production Swift sync client over HTTP to a loopback server. For delta uploads, it executes the shipped Apps Script code with local implementations of Google's runtime APIs. The server records the bytes received and checks the complete PDF after each save. The first save includes a token refresh and the stale-write probe. The second reuses the token. The test prints HTTP body and header bytes separately and checks that an intervening server edit wins a stale write.
+
+## Portable reading state
+
+Each device owns a versioned JSON record per Drive file in Google's private app-data folder. The record contains `version`, `document` (Drive file ID), `device` (installation ID), and `position`. Position stores a zero-based page index, a page fingerprint, x and y fractions in unrotated PDF crop-box coordinates, and `readAt` in Unix seconds. The largest reading timestamp wins independently of upload time, subject to device clock accuracy. Both client platforms must use OAuth clients from the same Google Cloud project for shared app data. Local-only documents have no Drive record.
+
+The Open Spread icon artwork and shared light/dark palettes live in `Sources/SimplePDF/Resources`. Android can reuse those resources and the record format.
+
+The Finder icon is burgundy Open Spread. In Settings → Appearance, enable **Match Dock icon to app palette** to use the selected Blue, Ink & Paper, Eucalyptus, or Apricot artwork while SimplePDF runs. The system palette uses burgundy. The regular and glass variants follow the window appearance setting.
+
+A replacement build published at the running app’s path makes an **Update ready** arrow appear in the document and library toolbars. Restart reopens the PDF windows and tabs after the usual unsaved-edit prompts. This detects locally installed builds.

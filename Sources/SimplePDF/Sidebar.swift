@@ -1,0 +1,388 @@
+import AppKit
+import PDFKit
+import UniformTypeIdentifiers
+
+final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+  weak var reader: Reader?
+  var darkPages = false
+  private(set) var bookmarks = false
+  var nodes: [(node: PDFOutline, depth: Int)] = []
+  var collapsed = Set<ObjectIdentifier>()
+  let searchField = NSSearchField()
+  let emptyMessage = NSTextField(labelWithString: "")
+  let addButton = NSButton(title: "Add Bookmark…", target: nil, action: nil)
+  private var query: String { searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+  var pageSelection = false
+  let thumbnailCache = NSCache<PDFPage, NSImage>()
+  let dragType = NSPasteboard.PasteboardType("app.simplepdf.page")
+  struct Drag: Codable {
+    let window: String
+    let index: Int
+  }
+  func configure(_ owner: Reader) {
+    reader = owner
+    headerView = nil
+    let col = NSTableColumn(identifier: .init("item"))
+    addTableColumn(col)
+    columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+    delegate = self
+    dataSource = self
+    allowsEmptySelection = true
+    style = .plain
+    draggingDestinationFeedbackStyle = .regular
+    thumbnailCache.countLimit = 48
+    registerForDraggedTypes([dragType, .fileURL, .tiff, .png])
+    setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+    target = self
+    doubleAction = #selector(doubleClickRow)
+  }
+  func showBookmarks(_ show: Bool) {
+    guard show != bookmarks else { return }
+    pageSelection = true
+    deselectAll(nil)
+    bookmarks = show
+    searchField.isHidden = !show
+    addButton.isHidden = !show
+    reload(invalidate: false)
+  }
+  func reload(invalidate: Bool = true) {
+    pageSelection = true
+    if invalidate { thumbnailCache.removeAllObjects() }
+    let selected = bookmarks ? node : nil
+    let filter = query
+    nodes.removeAll(keepingCapacity: true)
+    func walk(_ parent: PDFOutline, _ depth: Int) {
+      for i in 0..<parent.numberOfChildren {
+        guard let child = parent.child(at: i) else { continue }
+        let index = nodes.count
+        nodes.append((child, depth))
+        if !filter.isEmpty || !collapsed.contains(ObjectIdentifier(child)) {
+          walk(child, depth + 1)
+        }
+        // Keep a nonmatching parent only when it provides context for a matching descendant.
+        if !filter.isEmpty, nodes.count == index + 1,
+          !(child.label ?? "Untitled").localizedCaseInsensitiveContains(filter) {
+          nodes.removeLast()
+        }
+      }
+    }
+    if bookmarks, let root = reader?.pdf.outlineRoot { walk(root, 0) }
+    emptyMessage.stringValue = filter.isEmpty ? "No bookmarks yet" : "No matching bookmarks"
+    emptyMessage.isHidden = !bookmarks || !nodes.isEmpty
+    // Setting rowHeight can synchronously request cells. Publish the new count first.
+    reloadData()
+    rowHeight = bookmarks ? 28 : 210
+    if bookmarks {
+      if let selected, let index = nodes.firstIndex(where: { $0.node === selected }) {
+        selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+      } else { deselectAll(nil) }
+    }
+    pageSelection = false
+  }
+  func controlTextDidChange(_ notification: Notification) {
+    guard bookmarks else { return }
+    reload(invalidate: false)
+    if query.isEmpty, let pdf = reader?.pdf, let page = reader?.canvas.currentPage {
+      selectPage(pdf.index(for: page))
+    } else if !nodes.isEmpty { scrollRowToVisible(0) }
+  }
+
+  private func destination(_ outline: PDFOutline) -> PDFDestination? {
+    outline.destination ?? (outline.action as? PDFActionGoTo)?.destination
+  }
+
+  func selectPage(_ i: Int) {
+    if bookmarks {
+      guard query.isEmpty, let pdf = reader?.pdf else { return }
+      // Track the latest visible bookmark at or before the current page.
+      var nearest: Int?
+      var bestPage = -1
+      for (row, item) in nodes.enumerated() {
+        guard let page = destination(item.node)?.page else { continue }
+        let index = pdf.index(for: page)
+        if index <= i, index >= bestPage {
+          if index == bestPage && nearest == selectedRow { continue }
+          nearest = row
+          bestPage = index
+        }
+      }
+      guard let nearest else {
+        deselectAll(nil)
+        return
+      }
+      pageSelection = true
+      if selectedRow != nearest {
+        selectRowIndexes(IndexSet(integer: nearest), byExtendingSelection: false)
+      }
+      reveal(nearest)
+      pageSelection = false
+      return
+    }
+    guard i >= 0, i < numberOfRows else { return }
+    pageSelection = true
+    selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false)
+    reveal(i)
+    pageSelection = false
+  }
+  private func reveal(_ row: Int) {
+    let rect = rect(ofRow: row)
+    let visible = visibleRect
+    if !rect.intersects(visible), let clip = enclosingScrollView?.contentView {
+      let origin = NSPoint(x: clip.bounds.minX, y: rect.midY - visible.height / 2)
+      clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+      enclosingScrollView?.reflectScrolledClipView(clip)
+    } else { scrollRowToVisible(row) }
+  }
+  func numberOfRows(in tableView: NSTableView) -> Int {
+    bookmarks ? nodes.count : reader?.pdf.pageCount ?? 0
+  }
+  func tableView(_ table: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+    bookmarks ? BookmarkRow() : ThumbnailRow()
+  }
+
+  private func indent(_ depth: Int) -> CGFloat { CGFloat(6 + min(depth, 5) * 10) }
+
+  func tableView(_ table: NSTableView, heightOfRow row: Int) -> CGFloat {
+    guard bookmarks else { return 210 }
+    guard nodes.indices.contains(row) else { return 28 }
+    let item = nodes[row]
+    let width = max(48, (tableColumns.first?.width ?? 200) - indent(item.depth) - 64)
+    let font = bookmarkFont(item.node)
+    let name = (item.node.label ?? "Untitled") as NSString
+    let height = name.boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
+      options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).height
+    return max(28, ceil(height) + 9)
+  }
+  func tableViewColumnDidResize(_ notification: Notification) {
+    if bookmarks && numberOfRows > 0 {
+      noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<numberOfRows))
+    }
+  }
+  private func bookmarkFont(_ outline: PDFOutline) -> NSFont {
+    .systemFont(ofSize: 12, weight: outline.numberOfChildren > 0 ? .medium : .regular)
+  }
+  func tableView(_ table: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+    if bookmarks {
+      guard nodes.indices.contains(row) else { return nil }
+      let n = nodes[row]
+      let name = n.node.label ?? "Untitled"
+      let title = NSTextField(wrappingLabelWithString: name)
+      title.maximumNumberOfLines = 0
+      title.lineBreakMode = .byWordWrapping
+      title.toolTip = name
+      title.font = bookmarkFont(n.node)
+      title.setContentHuggingPriority(.defaultLow, for: .horizontal)
+      title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      let v = NSStackView()
+      v.spacing = 4
+      v.alignment = .centerY
+      v.edgeInsets = .init(top: 0, left: indent(n.depth), bottom: 0, right: 8)
+      let disclosure: NSView
+      if n.node.numberOfChildren > 0 {
+        let closed = query.isEmpty && collapsed.contains(ObjectIdentifier(n.node))
+        let b = NSButton(image: NSImage(systemSymbolName: closed ? "chevron.right" : "chevron.down",
+          accessibilityDescription: closed ? "Expand bookmark" : "Collapse bookmark")!, target: self,
+          action: #selector(disclose(_:)))
+        b.isBordered = false
+        b.controlSize = .small
+        b.isEnabled = query.isEmpty
+        disclosure = b
+      } else { disclosure = NSView() }
+      disclosure.widthAnchor.constraint(equalToConstant: 12).isActive = true
+      v.addArrangedSubview(disclosure)
+      v.addArrangedSubview(title)
+      v.addArrangedSubview(NSView())
+      if let page = destination(n.node)?.page, let index = reader?.pdf.index(for: page), index != NSNotFound {
+        let number = NSTextField(labelWithString: String(index + 1))
+        number.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        number.textColor = .secondaryLabelColor
+        number.setContentCompressionResistancePriority(.required, for: .horizontal)
+        v.addArrangedSubview(number)
+      }
+      return v
+    }
+    guard let pdf = reader?.pdf, (0..<pdf.pageCount).contains(row),
+      let page = pdf.page(at: row) else { return nil }
+    let image =
+      thumbnailCache.object(forKey: page)
+      ?? page.thumbnail(of: NSSize(width: 320, height: 320), for: .cropBox)
+    thumbnailCache.setObject(image, forKey: page)
+    return ThumbnailCell(image: image, pageNumber: row + 1, inverted: darkPages, current: isRowSelected(row))
+  }
+  @objc func disclose(_ sender: NSButton) {
+    let index = row(for: sender)
+    guard bookmarks, nodes.indices.contains(index) else { return }
+    let node = ObjectIdentifier(nodes[index].node)
+    if collapsed.contains(node) { collapsed.remove(node) } else { collapsed.insert(node) }
+    reload(invalidate: false)
+  }
+  func tableViewSelectionDidChange(_ notification: Notification) {
+    guard !pageSelection, let r = reader, selectedRow >= 0 else { return }
+    if bookmarks {
+      if selectedRow < nodes.count, let dest = destination(nodes[selectedRow].node) {
+        r.canvas.go(to: dest)
+      }
+    } else if let page = r.pdf.page(at: selectedRow), r.canvas.currentPage !== page {
+      r.canvas.go(to: page)
+    }
+  }
+  func tableView(_ table: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+    guard !bookmarks, let reader else { return nil }
+    let p = NSPasteboardItem()
+    p.setData(
+      try! JSONEncoder().encode(Drag(window: reader.identity, index: row)), forType: dragType)
+    return p
+  }
+  func tableView(
+    _ table: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+    proposedDropOperation op: NSTableView.DropOperation
+  ) -> NSDragOperation {
+    guard !bookmarks else { return [] }
+    let point = convert(info.draggingLocation, from: nil)
+    let index = insertionRow(proposed: row, operation: op, pointer: point)
+    table.setDropRow(index, dropOperation: .above)
+    return (info.draggingSource as? Sidebar) === self ? .move : .copy
+  }
+  func insertionRow(proposed row: Int, operation: NSTableView.DropOperation, pointer: NSPoint) -> Int {
+    guard operation == .on, (0..<numberOfRows).contains(row) else { return min(max(row, 0), numberOfRows) }
+    return pointer.y < rect(ofRow: row).midY ? row : row + 1
+  }
+  func tableView(
+    _ table: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+    dropOperation op: NSTableView.DropOperation
+  ) -> Bool {
+    guard !bookmarks, let r = reader else { return false }
+    let dest = min(max(0, row), r.pdf.pageCount)
+    let pb = info.draggingPasteboard
+    if let data = pb.data(forType: dragType),
+      let d = try? JSONDecoder().decode(Drag.self, from: data),
+      let source = App.shared.readers.first(where: { $0.identity == d.window }),
+      let page = source.pdf.page(at: d.index)
+    {
+      do {
+        if source === r {
+          if dest == d.index || dest == d.index + 1 { return true }
+          let index = dest > d.index ? dest - 1 : dest
+          try r.applyCore([["kind": "movePage", "page": d.index, "at": index]])
+          if let page = r.pdf.page(at: index) { r.canvas.go(to: page) }
+        } else {
+          try r.applyCore([
+            [
+              "kind": "importPages", "at": dest, "pages": [source.pdf.index(for: page)],
+              "data": try source.currentBytes().base64EncodedString(),
+            ]
+          ])
+          if let page = r.pdf.page(at: dest) { r.canvas.go(to: page) }
+        }
+        return true
+      } catch {
+        alert(error)
+        return false
+      }
+    }
+    do {
+      let files =
+        pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        ?? []
+      let size = r.pdf.page(at: min(max(0, dest - 1), r.pdf.pageCount - 1))!.bounds(for: .cropBox)
+        .size
+      var edits: [[String: Any]] = []
+      var offset = dest
+      func appendImage(_ image: NSImage) throws {
+        var op = try imageProperties(image)
+        op["kind"] = "photoPage"
+        op["size"] = [size.width, size.height]
+        op["at"] = offset
+        op["rect"] = coordinates(fitted(image.size, in: CGRect(origin: .zero, size: size)))
+        edits.append(op)
+        offset += 1
+      }
+      for url in files {
+        if url.pathExtension.lowercased() == "pdf" {
+          let data = try Data(contentsOf: url)
+          guard let doc = PDFDocument(data: data), doc.pageCount > 0 else {
+            throw Failure("Cannot read the source PDF.")
+          }
+          edits.append([
+            "kind": "importPages", "at": offset, "pages": Array(0..<doc.pageCount),
+            "data": data.base64EncodedString(),
+          ])
+          offset += doc.pageCount
+        } else if let image = NSImage(contentsOf: url) {
+          try appendImage(image)
+        } else {
+          throw Failure("Could not insert " + url.lastPathComponent)
+        }
+      }
+      if files.isEmpty, let image = NSImage(pasteboard: pb) { try appendImage(image) }
+      guard !edits.isEmpty else { return false }
+      try r.applyCore(edits)
+      if let page = r.pdf.page(at: dest) { r.canvas.go(to: page) }
+      return true
+    } catch {
+      alert(error)
+      return false
+    }
+  }
+  var node: PDFOutline? { nodes.indices.contains(selectedRow) ? nodes[selectedRow].node : nil }
+  override func menu(for event: NSEvent) -> NSMenu? {
+    let i = row(at: convert(event.locationInWindow, from: nil))
+    if i >= 0 {
+      pageSelection = true
+      selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false)
+      pageSelection = false
+    }
+    let m = NSMenu()
+    if bookmarks {
+      for (s, sel) in [
+        ("Add Bookmark…", #selector(addBookmark)), ("Add Child…", #selector(addChild)),
+        ("Rename…", #selector(rename)), ("Set Destination to Current View", #selector(retarget)),
+        ("Move Up", #selector(up)), ("Move Down", #selector(down)),
+        ("Indent", #selector(indentNode)), ("Outdent", #selector(outdent)),
+        ("Delete Bookmark", #selector(removeNode)),
+      ] { m.addItem(menuItem(s, sel, target: self)) }
+    } else {
+      m.addItem(menuItem("Delete Page", #selector(deletePage), target: self))
+    }
+    return m
+  }
+  @objc func doubleClickRow() { if bookmarks { rename() } }
+  @objc func deletePage() {
+    guard let r = reader, r.pdf.pageCount > 1, selectedRow >= 0 else {
+      NSSound.beep()
+      return
+    }
+    let i = selectedRow
+    r.perform([["kind": "deletePage", "page": i]])
+  }
+  private func bookmark(_ action: String, title: String? = nil) {
+    guard let r = reader else { return }
+    var path: [Int] = []
+    var current = node
+    while let item = current, item.parent != nil {
+      path.insert(item.index, at: 0)
+      current = item.parent
+    }
+    var op: [String: Any] = ["kind": "bookmark", "action": action, "path": path]
+    op["title"] = title
+    if ["add", "child", "retarget"].contains(action) {
+      guard let d = r.canvas.currentDestination, let page = d.page else { return }
+      op["page"] = r.pdf.index(for: page)
+      op["point"] = [d.point.x, d.point.y]
+    }
+    do { try r.applyCore([op]) } catch { alert(error) }
+  }
+  @objc func addBookmark() { if let s = ask("Bookmark name") { bookmark("add", title: s) } }
+  @objc func addChild() { if let s = ask("Child bookmark name") { bookmark("child", title: s) } }
+  @objc func rename() {
+    if let n = node, let s = ask("Bookmark name", value: n.label ?? "") {
+      bookmark("rename", title: s)
+    }
+  }
+  @objc func retarget() { bookmark("retarget") }
+  @objc func up() { bookmark("up") }
+  @objc func down() { bookmark("down") }
+  @objc func indentNode() { bookmark("indent") }
+  @objc func outdent() { bookmark("outdent") }
+  @objc func removeNode() { bookmark("delete") }
+}
