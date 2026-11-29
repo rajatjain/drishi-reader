@@ -49,6 +49,7 @@ final class ThumbnailCell: NSView {
   override func layout() {
     super.layout()
     let box = NSRect(x: 12, y: 26, width: max(1, bounds.width - 24), height: max(1, bounds.height - 38))
+    border.isHidden = paper.image == nil
     if let image = paper.image { paper.frame = fitted(image.size, in: box).integral }
     border.frame = paper.frame.insetBy(dx: -1, dy: -1)
     caption.frame = NSRect(x: 0, y: 5, width: bounds.width, height: 16)

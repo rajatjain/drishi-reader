@@ -239,30 +239,43 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
   }
   private func loadVisibleThumbnails() {
     guard !bookmarks, let reader, !reader.restoring, window?.isVisible == true, !isHiddenOrHasHiddenAncestor,
-          let clip = enclosingScrollView?.contentView, let revision = reader.renderRevision else {
+          let clip = enclosingScrollView?.contentView else {
       cancelThumbnails(); return
     }
+    let revision = reader.renderRevision
     let rows = rows(in: convert(clip.bounds, from: clip).intersection(bounds))
     let visible = rows.location == NSNotFound ? 0..<0 : rows.location..<NSMaxRange(rows)
     for row in Array(loads.keys) where !visible.contains(row) { loads.removeValue(forKey: row)?.cancel() }
     for row in visible where loads[row] == nil {
-      guard let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? ThumbnailCell else { continue }
       let key = NSNumber(value: row)
       if !staleThumbnails.contains(row), let image = thumbnails.object(forKey: key) {
-        if cell.paper.image !== image { cell.setImage(image) }
+        if let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? ThumbnailCell,
+           cell.paper.image !== image { cell.setImage(image) }
         continue
       }
       let draft = reader.rustDraft, generation = self.generation, url = reader.url, cache = reader.store.renderCache
       loads[row] = Task { [weak self, weak reader] in
         guard !Task.isCancelled, let reader else { return }
-        let image: NSImage?
-        if reader.pdf.isEncrypted {
-          image = reader.pdf.page(at: row)?.thumbnail(of: NSSize(width: 320, height: 320), for: .cropBox)
-        } else {
-          let cg = await cache.thumbnail(url: url, revision: revision, page: row, draft: draft, generation: generation)
+        var image: NSImage?
+        if !reader.pdf.isEncrypted {
+          let cg: CGImage?
+          if let draft, let revision {
+            cg = await cache.thumbnail(url: url, revision: revision, page: row, draft: draft, generation: generation)
+          } else if draft == nil {
+            cg = await cache.savedThumbnail(url: url, openRevision: revision, page: row)
+          } else { cg = nil }
           image = cg.map { NSImage(cgImage: $0, size: .zero) }
         }
         guard !Task.isCancelled, let self, generation == self.generation else { return }
+        if image == nil, let page = reader.pdf.page(at: row) {
+          let fresh = RenderCache.renderThumbnail(page)
+          image = fresh
+          if draft == nil, !reader.pdf.isEncrypted, let revision,
+             let cg = fresh.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            await cache.cacheSavedThumbnail(cg, url: url, revision: revision, page: row)
+          }
+        }
+        guard !Task.isCancelled, generation == self.generation else { return }
         self.loads[row] = nil
         if let image {
           self.thumbnails.setObject(image, forKey: key)

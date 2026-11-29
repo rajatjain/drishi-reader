@@ -31,7 +31,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
   }
   var onlyNewMarks = true
   var newMarks: [String] = []
-  var ink = NSColor.systemYellow
+  let markupColors: MarkupColors
   lazy var markupPalette = MarkupPalette(self)
   var entry: Entry { store.entry(url) ?? openingEntry }
   private let openingEntry: Entry
@@ -40,7 +40,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
   var restoring = true, readingWork: DispatchWorkItem?
   var refreshTimer: Timer?
   var positionKeyCache: (PDFPage, String)?
-  init(url: URL, store: Store = .shared, in existing: WorkspaceWindow? = nil, document: PDFDocument? = nil, sessionTab: ReadingSession.Tab? = nil, prepared: [PDFPage]? = nil) throws {
+  init(url: URL, store: Store = .shared, in existing: WorkspaceWindow? = nil, document: PDFDocument? = nil, sessionTab: ReadingSession.Tab? = nil, prepared: [PDFPage]? = nil, markupColors: MarkupColors = MarkupColors()) throws {
+    self.markupColors = markupColors
     self.store = store
     self.url = url.standardizedFileURL
     openingEntry =
@@ -142,7 +143,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     else { applyDefaultZoom() }
     if let tab, tab.revision == renderRevision, let page = tab.centerPage, let center = tab.centerPoint,
        tab.readAt == position?.readAt, defaults.object(forKey: "remember") as? Bool != false {
-      returnTo(ReadingStop(page: page, center: center))
+      if fitsPage, let target = pdf.page(at: page) { showPage(target) }
+      else { returnTo(ReadingStop(page: page, center: center)) }
     } else { restore(position) }
     restoring = false
     schedulePreview()
@@ -190,14 +192,24 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
       index = found
     }
     guard let page = pdf.page(at: index) else { return }
+    if fitsPage { showPage(page); return }
     let r = page.bounds(for: .cropBox)
     canvas.go(
       to: PDFDestination(
         page: page, at: NSPoint(x: r.minX + p.x * r.width, y: r.minY + p.y * r.height)))
   }
+  private var readingDestination: PDFDestination? {
+    if fitsPage, let page = canvas.currentPage {
+      // A fitted landscape page can leave the viewport's top edge on another page.
+      let box = page.bounds(for: .cropBox)
+      return PDFDestination(page: page, at: CGPoint(x: box.minX, y: box.maxY))
+    }
+    return canvas.currentDestination
+  }
+
   func remember() {
     guard readingMoved, !restoring, defaults.object(forKey: "remember") as? Bool != false,
-      let d = canvas.currentDestination, let page = d.page
+      let d = readingDestination, let page = d.page
     else { return }
     let box = page.bounds(for: .cropBox)
     guard box.width > 0, box.height > 0 else { return }
@@ -231,7 +243,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
             RenderRevision(url) == revision,
             defaults.object(forKey: "remember") as? Bool != false else { return }
       let position = entry.position
-      guard let visiblePage = canvas.currentPage, let destination = canvas.currentDestination?.page,
+      guard let visiblePage = canvas.currentPage, let destination = readingDestination?.page,
             pdf.index(for: destination) == (position?.page ?? 0) else { return }
       let pageRect = canvas.convert(visiblePage.bounds(for: canvas.displayBox), from: visiblePage)
       let visible = pageRect.intersection(canvas.visibleRect)
@@ -280,6 +292,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
   }
   func applyAppearance() {
     let regular = defaults.string(forKey: "material") == "Regular"
+    readingPane.controls.applyAppearance()
+    markupPalette.surface?.applyAppearance()
     window?.toolbarStyle = regular ? .expanded : .unified
     for item in window?.toolbar?.items ?? [] {
       if #available(macOS 26, *) { item.isBordered = !regular && item.view == nil }
@@ -599,6 +613,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
   @objc func strike() { mark(.strikeOut) }
   func mark(_ type: PDFAnnotationSubtype, selection: PDFSelection? = nil) {
     guard let selection = selection ?? canvas.currentSelection else { NSSound.beep(); return }
+    let components = rgb(markupColors.color(for: type))
     let lines = selection.selectionsByLine()
     var edits: [[String: Any]] = []
     var ids: [String] = []
@@ -611,7 +626,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
         [r.minX,r.maxY,r.maxX,r.maxY,r.minX,r.minY,r.maxX,r.minY]
       }
       edits.append(["kind": "mark", "subtype": subtypeName(type), "id": id, "page": pdf.index(for: page),
-        "rect": coordinates(rects.reduce(CGRect.null) { $0.union($1) }), "quads": quads, "color": rgb(ink)])
+        "rect": coordinates(rects.reduce(CGRect.null) { $0.union($1) }), "quads": quads, "color": components])
     }
     guard !edits.isEmpty else { return }
     do {
@@ -628,10 +643,10 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     return [c.redComponent,c.greenComponent,c.blueComponent]
   }
 
-  func editMarkup(_ annotation: PDFAnnotation, subtype: PDFAnnotationSubtype?, color: NSColor?, comment: String? = nil) {
+  @discardableResult func editMarkup(_ annotation: PDFAnnotation, subtype: PDFAnnotationSubtype?, color: NSColor?, comment: String? = nil) -> Bool {
     guard let page = annotation.page, page.document === pdf, let type = annotation.type,
       let index = page.annotations.filter(\.isTextMarkup).firstIndex(where: { $0 === annotation })
-    else { markupPalette.dismiss(); return }
+    else { markupPalette.dismiss(); return false }
     var target: [String: Any] = ["ordinal": index, "subtype": type, "rect": coordinates(annotation.bounds)]
     target["name"] = (annotation.value(forAnnotationKey: objectID) as? String)
       ?? (annotation.value(forAnnotationKey: PDFAnnotationKey(rawValue: "/NM")) as? String)
@@ -639,7 +654,10 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     if let comment { change = ["kind": "comment", "text": comment] }
     else if let subtype, let color { change = ["kind": "style", "subtype": subtypeName(subtype), "color": rgb(color)] }
     else { change = ["kind": "delete"] }
-    perform([["kind": "editMarkup", "page": pdf.index(for: page), "target": target, "change": change]])
+    do {
+      try applyCore([["kind": "editMarkup", "page": pdf.index(for: page), "target": target, "change": change]])
+      return true
+    } catch { alert(error); return false }
   }
   @objc func addText() {
     guard let page = canvas.currentPage, let text = ask("Add text") else { return }

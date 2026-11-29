@@ -1,4 +1,5 @@
 import PDFKit
+import SwiftUI
 import Testing
 
 @testable import SimplePDF
@@ -313,4 +314,163 @@ import Testing
   #expect(recents.frame == localFrame)
   #expect(locals.frame.size == missingFrame.size)
   #expect(visible.contains(locals.frame))
+}
+
+@MainActor @Test func floatingReaderToolbarsUseTheSameMaterialAndKeepTheirActions() throws {
+  _ = NSApplication.shared
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let store = Store(directory: dir)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let url = dir.appendingPathComponent("Selection.pdf")
+  let bytes = try #require(Data(base64Encoded: try textAppearance("Choose this text", size: CGSize(width: 300, height: 400))))
+  try bytes.write(to: url)
+  let suite = UUID().uuidString
+  let prefs = try #require(UserDefaults(suiteName: suite))
+  defer { prefs.removePersistentDomain(forName: suite) }
+  let reader = try Reader(url: url, store: store, markupColors: MarkupColors(preferences: prefs))
+  defer { reader.close() }
+  let window = try #require(reader.window)
+  reader.showWindow(nil)
+  window.contentView?.layoutSubtreeIfNeeded()
+  let pane = reader.readingPane
+  let palette = reader.markupPalette
+  let selection = try #require(reader.pdf.findString("Choose", withOptions: []).first)
+  reader.canvas.setCurrentSelection(selection, animate: false)
+  palette.showSelection()
+  let tools = try #require(palette.surface)
+  let row = try #require(tools.content as? NSStackView)
+  let buttons = row.arrangedSubviews.compactMap { $0 as? NSButton }
+  #expect(buttons.map(\.toolTip) == ["Highlight", "Underline", "Strikethrough"])
+  window.contentView?.layoutSubtreeIfNeeded()
+  for button in buttons {
+    #expect(button.frame.width == 40 && button.frame.height == 38)
+    #expect(button.image?.size == NSSize(width: 30, height: 30))
+  }
+  for look in [NSAppearance.Name.aqua, .darkAqua] {
+    window.appearance = NSAppearance(named: look)
+    for material in ["Regular", "Liquid Glass", "Follow macOS"] {
+      for bar in [pane.controls, tools] {
+        bar.applyAppearance(material: material)
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(bar.frame.width > 80 && bar.frame.height >= 28)
+        #expect(pane.bounds.contains(bar.frame))
+        let surface = try #require(bar.subviews.first)
+        if #available(macOS 26, *) {
+          #expect((surface is NSGlassEffectView) == (material != "Regular"))
+        }
+        #expect(bar.content.isDescendant(of: surface))
+        let button = bar === tools ? buttons[1] : pane.zoom
+        let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: pane)
+        let hit = try #require(pane.hitTest(pane.convert(point, to: pane.superview)))
+        #expect(hit === button || hit.isDescendant(of: button))
+        if bar === tools {
+          NSCursor.iBeam.set()
+          let move = try #require(NSEvent.mouseEvent(with: .mouseMoved,
+            location: pane.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
+          window.sendEvent(move)
+          #expect(NSCursor.current == .arrow)
+        }
+      }
+    }
+  }
+  buttons[1].performClick(nil)
+  let page = try #require(reader.pdf.page(at: 0))
+  let mark = try #require(page.annotations.first { $0.type == "Underline" })
+  #expect(!palette.isShown)
+  let quad = try #require(mark.markupOutlines.first).bounds
+  let baseline = reader.canvas.convert(CGPoint(x: quad.midX, y: quad.minY - 1 / reader.canvas.scaleFactor), from: page)
+  let onText = reader.canvas.convert(baseline, to: nil)
+  let move = try #require(NSEvent.mouseEvent(with: .mouseMoved, location: onText, modifierFlags: [],
+    timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 0, pressure: 0))
+  window.sendEvent(move)
+  #expect(NSCursor.current == .pointingHand)
+  palette.show(mark: mark, at: reader.canvas.convert(mark.bounds, from: page))
+  let editor = try #require(palette.surface)
+  #expect(editor.intrinsicContentSize.width > tools.intrinsicContentSize.width)
+  window.contentView?.layoutSubtreeIfNeeded()
+  func editorButtons(in view: NSView) -> [MarkupButton] {
+    if let button = view as? MarkupButton { return [button] }
+    return view.subviews.flatMap { editorButtons(in: $0) }
+  }
+  let editButtons = editorButtons(in: editor)
+  #expect(editButtons.count == 12)
+  let underline = try #require(editButtons.first { $0.toolTip == "Underline" })
+  #expect(underline.accessibilityValue() as? String == "Selected")
+  underline.mouseEntered(with: move)
+  #expect(underline.hovered)
+  underline.mouseExited(with: move)
+  #expect(!underline.hovered)
+  underline.performClick(nil)
+  #expect(palette.target === mark)
+  let swatch = try #require(editButtons.first { $0.toolTip == "Custom color" })
+  for apply in [false, true] {
+    swatch.performClick(nil)
+    let popover = try #require(palette.customPopover)
+    #expect(popover.isShown)
+    #expect(popover.positioningRect == swatch.bounds)
+    let host = try #require(popover.contentViewController as? NSHostingController<CustomMarkupColorPicker>)
+    let bubble = try #require(host.view.window).frame
+    let dot = window.convertToScreen(swatch.convert(swatch.bounds, to: nil))
+    #expect(bubble.intersects(dot.insetBy(dx: -20, dy: -20)))
+    #expect(palette.target === mark)
+    if apply {
+      host.rootView.apply(NSColor(hue: 0.45, saturation: 0.7, brightness: 0.8, alpha: 1))
+      #expect(editor.superview == nil)
+      let saved = try #require(reader.pdf.page(at: 0)?.annotations.first { $0.type == "Underline" })
+      let rgb = try #require(saved.color.usingColorSpace(.sRGB))
+      #expect(abs(rgb.hueComponent - 0.45) < 0.01)
+    } else {
+      host.rootView.cancel()
+      #expect(palette.customPopover == nil)
+      #expect(palette.target === mark)
+    }
+  }
+  #expect(reader.save())
+}
+
+@MainActor @Test func relaunchRestoresLandscapePageAndZoomMode() async throws {
+  _ = NSApplication.shared
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let store = Store(directory: dir)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let url = dir.appendingPathComponent("Mixed pages.pdf")
+  let pdf = PDFDocument()
+  for index in 0..<40 {
+    let page = PDFPage()
+    let size = index == 22 ? CGSize(width: 900, height: 480) : CGSize(width: 470, height: 830)
+    page.setBounds(CGRect(origin: .zero, size: size), for: .mediaBox)
+    pdf.insert(page, at: index)
+  }
+  try #require(pdf.write(to: url))
+  for (fit, zoom) in [(true, 1.0), (false, 1.0), (false, 1.5)] {
+    // A refreshed position has no matching session center. The destination page is
+    // wider and shorter than page one, so fitting page one and then scrolling fails.
+    let position = Position(page: 22, x: 0, y: 1, readAt: 10)
+    store.put(Entry(path: url.path, name: url.lastPathComponent, opened: Date(), position: position))
+    var session = ReadingSession(legacy: [[url.path]])
+    session.groups[0].frame = CGRect(x: 100, y: 90, width: 860, height: 690)
+    session.groups[0].tabs[0].fitsPage = fit
+    session.groups[0].tabs[0].zoom = zoom
+    for _ in 0..<2 {
+      let app = App()
+      session.restore(in: app, store: store)
+      for _ in 0..<100 where app.readers.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+      let reader = try #require(app.readers.first)
+      defer { reader.close() }
+      let page = try #require(reader.pdf.page(at: 22))
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(reader.canvas.currentPage === page)
+      #expect(reader.readingPane.pageField.stringValue == "23")
+      #expect(reader.fitsPage == fit)
+      if fit {
+        let rendered = reader.canvas.convert(page.bounds(for: reader.canvas.displayBox), from: page)
+        #expect(reader.canvas.visibleRect.insetBy(dx: -1, dy: -1).contains(rendered))
+      } else { #expect(abs(reader.canvas.scaleFactor - zoom) < 0.001) }
+      reader.remember()
+      #expect(reader.entry.position?.page == 22)
+      let snapshot = ReadingSession(readers: [reader], libraries: [], frontToBack: [])
+      session = try JSONDecoder().decode(ReadingSession.self, from: JSONEncoder().encode(snapshot))
+    }
+  }
 }

@@ -5,7 +5,8 @@ import PDFKit
 final class ReadingPane: NSView, NSTextFieldDelegate {
   static let zoomSteps = [80, 90, 100, 110, 125, 150, 200]
   unowned let reader: Reader
-  let controls = NSVisualEffectView()
+  private let stack = NSStackView()
+  lazy var controls = ReaderToolbarSurface(content: stack)
   let pageField = NSTextField()
   let total = NSTextField(labelWithString: "")
   let zoom = NSButton()
@@ -28,24 +29,17 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
     let canvas = reader.canvas
     addSubview(canvas)
     addSubview(controls)
-    controls.material = .popover
-    controls.blendingMode = .withinWindow
-    controls.state = .active
-    controls.wantsLayer = true
-    controls.layer?.cornerRadius = 8
-    controls.layer?.borderWidth = 0.5
-    controls.layer?.borderColor = NSColor.separatorColor.cgColor
     controls.setAccessibilityLabel("Reading controls")
 
     func button(_ symbol: String, _ label: String, _ action: Selector, using b: NSButton = NSButton()) -> NSButton {
-      b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+      b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+        .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
       b.imagePosition = .imageOnly
-      b.isBordered = false
+      ReaderToolbarSurface.style(b)
       b.toolTip = label
       b.setAccessibilityLabel(label)
       b.target = reader
       b.action = action
-      b.widthAnchor.constraint(equalToConstant: 23).isActive = true
       return b
     }
     _ = button("chevron.left", "Previous Page", #selector(Reader.previousPage), using: previousPageButton)
@@ -61,7 +55,7 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
     pageWidth.isActive = true
     total.font = .systemFont(ofSize: 11)
     total.textColor = .secondaryLabelColor
-    zoom.isBordered = false
+    ReaderToolbarSurface.style(zoom, fixedWidth: false)
     zoom.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
     zoom.target = self
     zoom.action = #selector(chooseZoom)
@@ -81,22 +75,20 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
     separator.boxType = .separator
     separator.widthAnchor.constraint(equalToConstant: 1).isActive = true
     separator.heightAnchor.constraint(equalToConstant: 16).isActive = true
-    let stack = NSStackView(views: [previousPageButton, pageField, total, nextPageButton, separator,
+    let items: [NSView] = [previousPageButton, pageField, total, nextPageButton, separator,
       button("minus.magnifyingglass", "Zoom out", #selector(Reader.zoomOutAction)), zoom,
       button("plus.magnifyingglass", "Zoom in", #selector(Reader.zoomInAction)),
-      button("arrow.up.left.and.arrow.down.right", "Fit page", #selector(Reader.fit))])
-    stack.spacing = 3
-    controls.addSubview(stack)
-    for v in [canvas, controls, stack] { v.translatesAutoresizingMaskIntoConstraints = false }
+      button("arrow.up.left.and.arrow.down.right", "Fit page", #selector(Reader.fit))]
+    stack.orientation = .horizontal
+    stack.spacing = ReaderToolbarSurface.spacing
+    items.forEach(stack.addArrangedSubview)
+    controls.measure()
+    for v in [canvas, controls] { v.translatesAutoresizingMaskIntoConstraints = false }
     NSLayoutConstraint.activate([
       canvas.leadingAnchor.constraint(equalTo: leadingAnchor), canvas.trailingAnchor.constraint(equalTo: trailingAnchor),
       canvas.topAnchor.constraint(equalTo: topAnchor), canvas.bottomAnchor.constraint(equalTo: bottomAnchor),
       controls.centerXAnchor.constraint(equalTo: centerXAnchor), controls.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
       controls.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 4),
-      stack.leadingAnchor.constraint(equalTo: controls.leadingAnchor, constant: 7),
-      stack.trailingAnchor.constraint(equalTo: controls.trailingAnchor, constant: -7),
-      stack.topAnchor.constraint(equalTo: controls.topAnchor, constant: 4),
-      stack.bottomAnchor.constraint(equalTo: controls.bottomAnchor, constant: -4),
     ])
   }
   required init?(coder: NSCoder) { fatalError() }
@@ -105,7 +97,8 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
     let canvas = reader.canvas
     let count = reader.pdf.pageCount
     let countLabel = "of \(count)"
-    if total.stringValue != countLabel {
+    let countChanged = total.stringValue != countLabel
+    if countChanged {
       let digits = String(repeating: "8", count: max(3, String(count).count))
       let textWidth = (digits as NSString).size(withAttributes: [.font: pageField.font!]).width
       // The rounded bezel and field editor both inset the text.
@@ -126,7 +119,11 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
     }
     let percent = Int((canvas.scaleFactor * 100).rounded())
     let label = reader.fitsPage ? "Fit Page · \(percent)%" : "\(percent)%"
-    zoom.title = "\(label) ▾"
+    let zoomTitle = "\(label) ▾"
+    if zoom.title != zoomTitle || countChanged {
+      zoom.title = zoomTitle
+      controls.measure()
+    }
     zoom.setAccessibilityValue(label)
     for item in zoomMenu.items where !item.isSeparatorItem {
       let selected = item.action == #selector(Reader.fit) ? reader.fitsPage

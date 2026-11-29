@@ -44,6 +44,17 @@ import Testing
   #expect(try thumbs().count == 1)
   let fromDisk = await reopened.thumbnail(url: url, revision: revision, page: 1, draft: nil, generation: "")
   #expect(fromDisk?.width == saved?.width)
+  let file = directory.appendingPathComponent(try #require(try thumbs().first))
+  let correct = try Data(contentsOf: file)
+  let legacy = directory.appendingPathComponent(digest(Data((url.path + revision.key + "-1").utf8)))
+    .appendingPathExtension("thumb")
+  try FileManager.default.moveItem(at: file, to: legacy)
+  let current = RenderCache(directory: directory)
+  #expect(await current.savedThumbnail(url: url, openRevision: revision, page: 1) != nil)
+  #expect(try Data(contentsOf: file) == correct)
+  try Data("damaged".utf8).write(to: file)
+  #expect(await current.savedThumbnail(url: url, openRevision: revision, page: 1) != nil)
+  #expect(try Data(contentsOf: file) == correct)
   try draft.write(to: url, options: .atomic)
   #expect(RenderRevision(url) != revision)
   let stalePreview = await reopened.preview(for: url, state: state)
@@ -53,7 +64,12 @@ import Testing
   // A file-provider change to the saved copy cannot invalidate the in-memory draft.
   let unsaved = await reopened.thumbnail(url: url, revision: revision, page: 1, draft: draft, generation: "unsaved")
   #expect(unsaved != nil)
-  #expect(try thumbs().count == 1)
+  #expect(try thumbs().count == 2)
+  // An open reader keeps its own page, but the new original is cached for the next open.
+  #expect(await current.savedThumbnail(url: url, openRevision: revision, page: 1) == nil)
+  #expect(try thumbs().count == 3)
+  let replacement = try #require(RenderRevision(url))
+  #expect(await RenderCache(directory: directory).savedThumbnail(url: url, openRevision: replacement, page: 1) != nil)
 }
 
 @MainActor @Test func restoredTabsDeferDocumentsAndOnlyRenderVisibleRows() async throws {
@@ -110,7 +126,7 @@ import Testing
   let url = dir.appendingPathComponent("Annotated book.pdf")
   var box = CGRect(x: 0, y: 0, width: 500, height: 700)
   let context = try #require(CGContext(url as CFURL, mediaBox: &box, nil))
-  for _ in 0..<225 {
+  for _ in 0..<240 {
     context.beginPDFPage(nil)
     context.setFillColor(gray: 0, alpha: 1)
     context.fill(CGRect(x: 50, y: 60, width: 100, height: 12))
@@ -152,4 +168,14 @@ import Testing
   #expect(reader.save())
   #expect(try await waitForImage(neighbor) === unchanged)
   #expect(try await waitForImage(row).tiffRepresentation == updated.tiffRepresentation)
+
+  let savedRevision = reader.renderRevision
+  try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+  #expect(RenderRevision(url) != savedRevision)
+  for next in 226...230 {
+    reader.showPage(try #require(reader.pdf.page(at: next)))
+    sidebar.scrollRowToVisible(next)
+    let visible = sidebar.rows(in: sidebar.visibleRect)
+    for index in visible.location..<NSMaxRange(visible) { _ = try await waitForImage(index) }
+  }
 }

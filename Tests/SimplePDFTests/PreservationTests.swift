@@ -325,3 +325,60 @@ private final class LocationFixture: URLProtocol {
   target["ordinal"] = 0
   #expect(throws: (any Error).self) { try edit(target) }
 }
+
+@Test @MainActor func annotationColorsFollowEachToolAcrossReaders() throws {
+  _ = NSApplication.shared
+  let suite = UUID().uuidString
+  let preferences = try #require(UserDefaults(suiteName: suite))
+  defer { preferences.removePersistentDomain(forName: suite) }
+  let colors = MarkupColors(preferences: preferences)
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let store = Store(directory: dir)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let url = dir.appendingPathComponent("Imported underline.pdf")
+  let original = try fixture("empty-markup-popup")
+  try original.write(to: url)
+  let reader = try Reader(url: url, store: store, markupColors: colors)
+  defer { reader.close() }
+  let firstMark = reader.pdf.page(at: 0)?.annotations.first(where: \.isTextMarkup)
+  let imported = try #require(firstMark)
+  let palette = reader.markupPalette
+  let anchor = CGRect(x: 20, y: 20, width: 1, height: 1)
+  reader.showWindow(nil)
+  palette.show(mark: imported, at: anchor)
+  #expect(colors.color(for: .underline) == color("#FF3B30"))
+  #expect(preferences.persistentDomain(forName: suite)?.isEmpty != false)
+
+  let teal = color("#127E72")
+  palette.use(teal)
+  #expect(reader.dirty)
+  #expect(try Data(contentsOf: url) == original)
+  #expect(reader.save())
+
+  func expectColor(_ actual: NSColor, _ expected: NSColor) throws {
+    let a = try #require(actual.usingColorSpace(.sRGB))
+    let b = try #require(expected.usingColorSpace(.sRGB))
+    #expect(abs(a.redComponent - b.redComponent) < 0.005)
+    #expect(abs(a.greenComponent - b.greenComponent) < 0.005)
+    #expect(abs(a.blueComponent - b.blueComponent) < 0.005)
+  }
+  let reopened = try #require(PDFDocument(url: url))
+  let savedMark = reopened.page(at: 0)?.annotations.first(where: \.isTextMarkup)
+  let saved = try #require(savedMark)
+  try expectColor(saved.color, teal)
+
+  let next = dir.appendingPathComponent("Next.pdf")
+  let data = try #require(Data(base64Encoded: try textAppearance("A selection", size: CGSize(width: 300, height: 400))))
+  try data.write(to: next)
+  let reloaded = MarkupColors(preferences: try #require(UserDefaults(suiteName: suite)))
+  let second = try Reader(url: next, store: store, markupColors: reloaded)
+  defer { second.close() }
+  for (tool, expected) in [(PDFAnnotationSubtype.highlight, color("#FFD60A")), (.underline, teal), (.strikeOut, color("#007AFF"))] {
+    let selection = try #require(second.pdf.findString("selection", withOptions: []).first)
+    second.mark(tool, selection: selection)
+    let name = tool.rawValue.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    let annotation = try #require(second.pdf.page(at: 0)?.annotations.first { $0.type == name })
+    try expectColor(annotation.color, expected)
+  }
+  #expect(second.save())
+}

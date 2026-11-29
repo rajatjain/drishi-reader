@@ -93,23 +93,48 @@ actor RenderCache {
   }
   private func decode(_ data: Data) -> CGImage? {
     guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-    return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    guard let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+          CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
+    return image
   }
+  // Bump this version whenever thumbnail rendering or encoding changes.
+  private func thumbnailFile(url: URL, revision: RenderRevision, page: Int) -> URL {
+    file("thumbnail-v2-\(url.path)-\(revision.key)-\(page)", "thumb")
+  }
+
+  static func renderThumbnail(_ page: PDFPage) -> NSImage {
+    Canvas.hideEmptyMarkupPopups(on: page)
+    return page.thumbnail(of: NSSize(width: 320, height: 320), for: .cropBox)
+  }
+
+  // Always repair the saved file's cache under its actual revision. If the open
+  // reader still displays an older revision, it supplies its own visible image.
+  func savedThumbnail(url: URL, openRevision: RenderRevision?, page: Int) -> CGImage? {
+    guard let current = RenderRevision(url) else { return nil }
+    let image = thumbnail(url: url, revision: current, page: page, draft: nil, generation: "")
+    return openRevision == current ? image : nil
+  }
+
+  func cacheSavedThumbnail(_ image: CGImage, url: URL, revision: RenderRevision, page: Int) {
+    guard !Task.isCancelled, RenderRevision(url) == revision, let data = encode(image) else { return }
+    write(data, to: thumbnailFile(url: url, revision: revision, page: page))
+  }
+
   func thumbnail(url: URL, revision: RenderRevision, page: Int, draft: Data?, generation: String) -> CGImage? {
     guard !Task.isCancelled, (draft != nil || RenderRevision(url) == revision) else { return nil }
     let source = url.path + revision.key + (draft == nil ? "" : generation)
-    let target = file(source + "-\(page)", "thumb")
+    let target = thumbnailFile(url: url, revision: revision, page: page)
     if draft == nil, let data = try? Data(contentsOf: target), let image = decode(data) {
       touch(target); return image
     }
-    if thumbnailSource != source {
+    if thumbnailSource != source || thumbnailDocument == nil {
       if let draft { thumbnailDocument = PDFDocument(data: draft) }
       else { thumbnailDocument = PDFDocument(url: url) }
       thumbnailSource = source
     }
-    guard !Task.isCancelled, let pdf = thumbnailDocument, !pdf.isLocked, let p = pdf.page(at: page) else { return nil }
-    Canvas.hideEmptyMarkupPopups(on: p)
-    let thumb = p.thumbnail(of: NSSize(width: 320, height: 320), for: .cropBox)
+    guard !Task.isCancelled, let pdf = thumbnailDocument, !pdf.isLocked,
+          (0..<pdf.pageCount).contains(page), let p = pdf.page(at: page) else { return nil }
+    let thumb = Self.renderThumbnail(p)
     guard let image = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil),
           !Task.isCancelled, (draft != nil || RenderRevision(url) == revision) else { return nil }
     if draft == nil, !pdf.isEncrypted, let data = encode(image) { write(data, to: target) }

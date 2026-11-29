@@ -2,13 +2,8 @@ import AppKit
 import PDFKit
 import SwiftUI
 
-private let markTools: [(String, String, PDFAnnotationSubtype)] = [
-  ("Highlight", "highlighter", .highlight), ("Underline", "underline", .underline),
-  ("Strikethrough", "strikethrough", .strikeOut),
-]
-private let swatches: [(String, NSColor)] = [
-  ("Yellow", .systemYellow), ("Orange", .systemOrange), ("Green", .systemGreen),
-  ("Blue", .systemBlue), ("Red", .systemRed), ("Purple", .systemPurple),
+private let markTools: [(String, PDFAnnotationSubtype)] = [
+  ("Highlight", .highlight), ("Underline", .underline), ("Strikethrough", .strikeOut),
 ]
 
 extension PDFAnnotation {
@@ -49,85 +44,31 @@ private final class MarkHoverView: NSView {
   }
 }
 
-private struct PaletteControls: View {
-  let current: NSColor
-  let existingType: String?
-  let setTool: (PDFAnnotationSubtype) -> Void
-  let pickColor: (NSColor) -> Void
-  let custom: () -> Void
-  let editComment: () -> Void
-  let remove: () -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 5) {
-        ForEach(markTools, id: \.0) { name, symbol, tool in
-          Button { setTool(tool) } label: { Label(name, systemImage: symbol) }
-            .help(name).tint(existingType == tool.rawValue.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ? Color.accentColor : nil)
-        }
-        if existingType != nil {
-          Button(action: editComment) { Image(systemName: "text.bubble") }
-            .help("Edit comment").accessibilityLabel("Edit comment")
-          Button(role: .destructive, action: remove) { Image(systemName: "trash") }
-            .help("Delete annotation").accessibilityLabel("Delete annotation")
-        }
-      }.controlSize(.small)
-      Divider()
-      HStack(spacing: 8) {
-        ForEach(swatches, id: \.0) { name, color in
-          Button { pickColor(color) } label: {
-            VStack(spacing: 2) {
-              ZStack {
-                Circle().fill(Color(nsColor: color))
-                if matches(color) { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.black) }
-              }.frame(width: 19, height: 19)
-              Text(name).font(.caption2)
-            }
-          }.buttonStyle(.plain).accessibilityLabel(name).accessibilityValue(matches(color) ? "Selected" : "")
-        }
-        let customSelected = !swatches.contains { matches($0.1) }
-        Button(action: custom) {
-          VStack(spacing: 2) {
-            ZStack {
-              if customSelected {
-                Circle().fill(Color(nsColor: current))
-                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
-                  .foregroundStyle(.black, .white).font(.system(size: 11))
-              } else {
-                Circle().fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center))
-              }
-            }.frame(width: 19, height: 19)
-            Text("Custom…").font(.caption2)
-          }
-        }.buttonStyle(.plain).accessibilityLabel("Custom color").accessibilityValue(customSelected ? "Selected" : "")
-      }
-    }.padding(10).fixedSize()
-  }
-  private func matches(_ color: NSColor) -> Bool {
-    guard let a = current.usingColorSpace(.sRGB), let b = color.usingColorSpace(.sRGB) else { return false }
-    return abs(a.redComponent-b.redComponent) + abs(a.greenComponent-b.greenComponent) + abs(a.blueComponent-b.blueComponent) < 0.015
-  }
-}
-
-@MainActor final class MarkupPalette: NSObject, NSPopoverDelegate {
+@MainActor final class MarkupPalette: NSObject {
   unowned let reader: Reader
-  private let popover = NSPopover()
+  private(set) var surface: ReaderToolbarSurface?
   private let hover = MarkHoverView()
   private var monitor: Any?
   private var pending: DispatchWorkItem?
   private var down: CGPoint?
   private var heldSelection: PDFSelection?
   private(set) var target: PDFAnnotation?
-  private var customButton: NSButton?
-  var isShown: Bool { popover.isShown }
+  private(set) var customPopover: NSPopover?
+  var isShown: Bool { surface != nil }
   private var canvas: Canvas { reader.canvas }
 
   init(_ reader: Reader) {
     self.reader = reader
     super.init()
-    popover.behavior = .transient
-    popover.animates = false
-    popover.delegate = self
+    NotificationCenter.default.addObserver(self, selector: #selector(windowResigned),
+      name: NSWindow.didResignKeyNotification, object: reader.window)
+    for name in [NSView.frameDidChangeNotification, .PDFViewScaleChanged, .PDFViewPageChanged] {
+      NotificationCenter.default.addObserver(self, selector: #selector(viewportChanged), name: name, object: canvas)
+    }
+    if let clip = canvas.documentView?.enclosingScrollView?.contentView {
+      NotificationCenter.default.addObserver(self, selector: #selector(viewportChanged),
+        name: NSView.boundsDidChangeNotification, object: clip)
+    }
     reader.window?.acceptsMouseMovedEvents = true
     NotificationCenter.default.addObserver(self, selector: #selector(selectionChanged), name: .PDFViewSelectionChanged, object: canvas)
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .mouseMoved, .keyDown, .scrollWheel]) { [weak self] event in
@@ -149,23 +90,40 @@ private struct PaletteControls: View {
   func dismiss() {
     pending?.cancel()
     closeCustom()
-    popover.close()
+    surface?.removeFromSuperview()
+    surface = nil
     heldSelection = nil
     target = nil
     hover.removeFromSuperview()
   }
-  func popoverDidClose(_ notification: Notification) {
-    if customButton == nil { heldSelection = nil; target = nil }
+  @objc private func windowResigned() {
+    if customPopover?.isShown != true { dismiss() }
+  }
+  @objc private func viewportChanged() {
+    if surface != nil { dismiss() }
   }
   private func mark(at p: CGPoint) -> PDFAnnotation? {
     guard canvas.visibleRect.contains(p), let page = canvas.page(for: p, nearest: false) else { return nil }
     let point = canvas.convert(p, to: page)
-    return page.annotations.reversed().first {
-      $0.isTextMarkup && $0.shouldDisplay && $0.bounds.contains(point) && $0.markupOutlines.contains { $0.contains(point) }
+    let edge = 2 / canvas.scaleFactor
+    return page.annotations.reversed().first { mark in
+      guard mark.isTextMarkup, mark.shouldDisplay,
+            mark.bounds.insetBy(dx: -edge, dy: -edge).contains(point) else { return false }
+      return mark.markupOutlines.contains { path in
+        if path.contains(point) { return true }
+        // Include the painted baseline at the edge of an underline's text quad.
+        return mark.type == "Underline" && path.cgPath.copy(strokingWithWidth: 2 * edge,
+          lineCap: .round, lineJoin: .round, miterLimit: 1).contains(point)
+      }
     }
   }
   private func handle(_ event: NSEvent) -> NSEvent? {
     guard event.window === reader.window else { return event }
+    if event.type != .keyDown, let surface,
+       surface.bounds.contains(surface.convert(event.locationInWindow, from: nil)) {
+      down = nil
+      return event
+    }
     let controls = reader.readingPane.controls
     if event.type == .keyDown, reader.readingPane.pageField.currentEditor() != nil { return event }
     if event.type != .keyDown, !controls.isHidden,
@@ -188,7 +146,6 @@ private struct PaletteControls: View {
         if let clicked { self.show(mark: clicked, at: CGRect(origin: p, size: CGSize(width: 1,height: 1))) }
         else { self.showSelection() }
       }
-    case .mouseMoved: drawHover(mark(at: p))
     case .scrollWheel: dismiss()
     case .keyDown:
       if event.keyCode == 53 { dismiss() }
@@ -199,6 +156,23 @@ private struct PaletteControls: View {
     default: break
     }
     return event
+  }
+  func updatePointer(for event: NSEvent) {
+    let location = event.locationInWindow
+    let controls = reader.readingPane.controls
+    if let surface, surface.visibleRect.contains(surface.convert(location, from: nil)) {
+      NSCursor.arrow.set()
+      return
+    }
+    let point = canvas.convert(location, from: nil)
+    let overReadingControls = !controls.isHidden && controls.bounds.contains(controls.convert(location, from: nil))
+    let mark = overReadingControls ? nil : mark(at: point)
+    let wasOverMarkup = hover.superview != nil
+    drawHover(mark)
+    if mark != nil { NSCursor.pointingHand.set() }
+    else if wasOverMarkup && !overReadingControls && canvas.visibleRect.contains(point) {
+      canvas.setCursorFor(canvas.areaOfInterest(for: point))
+    }
   }
   private func drawHover(_ mark: PDFAnnotation?) {
     guard let mark, let page = mark.page else { hover.removeFromSuperview(); return }
@@ -222,11 +196,11 @@ private struct PaletteControls: View {
   @objc private func selectionChanged() {
     pending?.cancel()
     guard canvas.currentSelection != nil else {
-      if heldSelection != nil && customButton == nil { dismiss() }
+      if heldSelection != nil && customPopover?.isShown != true { dismiss() }
       return
     }
     let work = DispatchWorkItem { [weak self] in
-      guard let self, self.reader.window?.isKeyWindow == true, self.target == nil, self.customButton == nil else { return }
+      guard let self, self.reader.window?.isKeyWindow == true, self.target == nil, self.customPopover?.isShown != true else { return }
       if NSEvent.pressedMouseButtons & 1 != 0 { self.selectionChanged() } else { self.showSelection() }
     }
     pending = work
@@ -234,13 +208,15 @@ private struct PaletteControls: View {
   }
 
   func showSelection() {
-    guard target == nil, let selection = canvas.currentSelection, !(selection.string ?? "").isEmpty,
-      let line = selection.selectionsByLine().last(where: { line in
-        guard let page = line.pages.first else { return false }
-        return canvas.convert(line.bounds(for: page), from: page).intersects(canvas.visibleRect)
-      }), let page = line.pages.first else { return }
+    guard target == nil, let selection = canvas.currentSelection, !(selection.string ?? "").isEmpty else { return }
+    let visible = selection.selectionsByLine().reduce(CGRect.null) { bounds, line in
+      guard let page = line.pages.first else { return bounds }
+      let rect = canvas.convert(line.bounds(for: page), from: page).intersection(canvas.visibleRect)
+      return rect.isEmpty ? bounds : bounds.union(rect)
+    }
+    guard !visible.isNull else { return }
     heldSelection = selection
-    present(at: canvas.convert(line.bounds(for: page), from: page))
+    present(at: visible)
   }
   func show(mark: PDFAnnotation, at anchor: CGRect) {
     guard mark.page?.document === reader.pdf else { return }
@@ -250,75 +226,120 @@ private struct PaletteControls: View {
     present(at: anchor)
   }
   private func present(at anchor: CGRect) {
-    refreshControls()
-    if popover.isShown { popover.positioningRect = anchor }
-    else { popover.show(relativeTo: anchor, of: canvas, preferredEdge: canvas.isFlipped ? .minY : .maxY) }
-  }
-  private func refreshControls() {
-    let controls = PaletteControls(current: target?.color ?? reader.ink, existingType: target?.type,
-      setTool: { [weak self] type in self?.applyTool(type) },
-      pickColor: { [weak self] color in self?.use(color) },
-      custom: { [weak self] in self?.showCustom() },
-      editComment: { [weak self] in
-        guard let self, let target = self.target else { return }
-        self.dismiss()
-        if let text = ask("Edit annotation comment", value: target.contents ?? "") {
-          self.reader.editMarkup(target, subtype: nil, color: nil, comment: text)
-        }
-      },
-      remove: { [weak self] in
-        guard let self, let target = self.target else { return }
-        self.reader.editMarkup(target, subtype: nil, color: nil)
+    pending?.cancel()
+    let pane = reader.readingPane
+    let area = pane.bounds.insetBy(dx: 4, dy: 4)
+    let rect = pane.convert(anchor, from: canvas)
+    guard rect.intersects(area) else { dismiss(); return }
+    surface?.removeFromSuperview()
+    let toolbar: ReaderToolbarSurface
+    let tools = NSStackView()
+    tools.spacing = 3
+    for (name, type) in markTools {
+      let ink = target?.color ?? reader.markupColors.color(for: type)
+      let selected = target?.type.map { "/" + $0 } == type.rawValue
+      tools.addArrangedSubview(MarkupButton(name, image: markImage(type, ink: ink), selected: selected) { [weak self] _ in
+        self?.applyTool(type)
       })
-    let host: NSHostingController<PaletteControls>
-    if let existing = popover.contentViewController as? NSHostingController<PaletteControls> {
-      host = existing
-      host.rootView = controls
-    } else {
-      host = NSHostingController(rootView: controls)
-      popover.contentViewController = host
     }
-    popover.contentSize = host.view.fittingSize
+    if let target {
+      toolbar = AnnotationToolbarSurface(content: editor(tools: tools, color: target.color), inset: 5)
+      toolbar.setAccessibilityLabel("Edit annotation")
+    } else {
+      toolbar = AnnotationToolbarSurface(content: tools, inset: 5)
+      toolbar.setAccessibilityLabel("Annotate selection")
+    }
+    let size = toolbar.intrinsicContentSize
+    let x = min(max(area.minX, rect.midX - size.width / 2), area.maxX - size.width)
+    // ReadingPane uses AppKit's upward y-axis. Flip below the text near the top edge.
+    let above = rect.maxY + 5
+    let y = above + size.height <= area.maxY ? above : rect.minY - size.height - 5
+    toolbar.frame = CGRect(origin: CGPoint(x: max(area.minX, x), y: max(area.minY, y)), size: size)
+    pane.addSubview(toolbar)
+    surface = toolbar
   }
+  private func editor(tools: NSStackView, color: NSColor) -> NSStackView {
+    let divider = NSBox()
+    divider.boxType = .separator
+    divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+    divider.heightAnchor.constraint(equalToConstant: 20).isActive = true
+    tools.addArrangedSubview(divider)
+    func action(_ name: String, symbol: String, perform: @escaping () -> Void) {
+      let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 16, weight: .regular).applying(.init(paletteColors: [.labelColor])))
+      tools.addArrangedSubview(MarkupButton(name, image: image, width: 30) { _ in perform() })
+    }
+    action("Edit comment", symbol: "text.bubble") { [weak self] in
+      guard let self, let mark = target else { return }
+      dismiss()
+      if let text = ask("Edit annotation comment", value: mark.contents ?? "") {
+        reader.editMarkup(mark, subtype: nil, color: nil, comment: text)
+      }
+    }
+    action("Delete annotation", symbol: "trash") { [weak self] in
+      guard let self, let mark = target else { return }
+      reader.editMarkup(mark, subtype: nil, color: nil)
+    }
+    let colors = NSStackView()
+    colors.spacing = 2
+    let selectedName = markupSwatches.first { matches(color, $0.1) }?.0
+    for (name, ink) in markupSwatches {
+      let selected = name == selectedName
+      let image = swatchImage(preset: ink, current: color, selected: selected)
+      colors.addArrangedSubview(MarkupButton(name, image: image, selected: selected, width: 29, height: 30) { [weak self] _ in
+        self?.use(ink)
+      })
+    }
+    let custom = swatchImage(preset: nil, current: color, selected: selectedName == nil)
+    colors.addArrangedSubview(MarkupButton("Custom color", image: custom, selected: selectedName == nil,
+      width: 29, height: 30) { [weak self] button in self?.showCustom(at: button) })
+    let stack = NSStackView(views: [tools, colors])
+    stack.orientation = .vertical
+    stack.spacing = 3
+    return stack
+  }
+
+  private func matches(_ current: NSColor, _ color: NSColor) -> Bool {
+    guard let a = current.usingColorSpace(.sRGB), let b = color.usingColorSpace(.sRGB) else { return false }
+    return abs(a.redComponent-b.redComponent) + abs(a.greenComponent-b.greenComponent) + abs(a.blueComponent-b.blueComponent) < 0.015
+  }
+
   func applyTool(_ type: PDFAnnotationSubtype) {
-    if let target { reader.editMarkup(target, subtype: type, color: target.color) }
+    if let target {
+      guard type.rawValue != target.type.map({ "/" + $0 }) else { return }
+      reader.editMarkup(target, subtype: type, color: target.color)
+    }
     else if let selection = heldSelection { reader.mark(type, selection: selection) }
   }
   func use(_ color: NSColor) {
-    if let target, let type = target.type {
-      reader.editMarkup(target, subtype: PDFAnnotationSubtype(rawValue: "/"+type), color: color)
-    } else {
-      reader.ink = color
-      if popover.isShown { refreshControls() } else if heldSelection != nil { showSelection() }
+    guard let target, let name = target.type else { return }
+    let type = PDFAnnotationSubtype(rawValue: "/" + name)
+    if reader.editMarkup(target, subtype: type, color: color) {
+      reader.markupColors.remember(color, for: type)
     }
   }
-  private func showCustom() {
-    let panel = NSColorPanel.shared
-    panel.color = target?.color ?? reader.ink
-    panel.showsAlpha = false
-    let button = NSButton(title: "Use Color", target: self, action: #selector(commitCustom))
-    customButton = button
-    panel.accessoryView = button
-    panel.makeKeyAndOrderFront(nil)
-    NotificationCenter.default.addObserver(self, selector: #selector(customClosed), name: NSWindow.willCloseNotification, object: panel)
-  }
-  @objc private func commitCustom() {
-    let color = NSColorPanel.shared.color
+  private func showCustom(at button: NSButton) {
+    guard let mark = target, button.window === reader.window else { return }
     closeCustom()
-    use(color)
+    let popover = NSPopover()
+    let picker = CustomMarkupColorPicker(color: mark.color,
+      cancel: { [weak self] in self?.closeCustom() },
+      apply: { [weak self, weak mark] color in
+        guard let self, let mark, self.target === mark else { return }
+        self.closeCustom()
+        self.use(color)
+      })
+    let host = NSHostingController(rootView: picker)
+    popover.contentViewController = host
+    popover.contentSize = host.view.fittingSize
+    popover.behavior = .transient
+    customPopover = popover
+    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
   }
-  @objc private func customClosed() {
-    closeCustom(orderOut: false)
-    if !popover.isShown { target = nil; heldSelection = nil }
-  }
-  private func closeCustom(orderOut: Bool = true) {
-    guard let button = customButton else { return }
-    customButton = nil
-    let panel = NSColorPanel.shared
-    NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: panel)
-    if panel.accessoryView === button {
-      panel.accessoryView = nil
-      if orderOut { panel.orderOut(nil) }
-    }
+
+  private func closeCustom() {
+    let popover = customPopover
+    customPopover = nil
+    popover?.close()
   }
 }

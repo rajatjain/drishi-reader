@@ -34,6 +34,14 @@ final class WorkspaceWindow: NSWindow {
     setFrame(constrainFrameRect(frame, to: target), display: true)
   }
 
+  override func sendEvent(_ event: NSEvent) {
+    super.sendEvent(event)
+    // PDFKit also tracks the document under the floating controls. Resolve its cursor
+    // updates after dispatch, and leave all positions outside the palette to AppKit.
+    guard event.type == .mouseMoved || event.type == .cursorUpdate else { return }
+    (delegate as? Reader)?.markupPalette.updatePointer(for: event)
+  }
+
   override func newWindowForTab(_ sender: Any?) {
     App.shared.showLibraryTab(in: self)
   }
