@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 enum DockArtwork {
   static func name(matchPalette: Bool, palette: String, material: String, supportsGlass: Bool) -> String {
@@ -13,6 +14,7 @@ enum DockArtwork {
 
 @MainActor final class InstalledUpdate: ObservableObject {
   @Published private(set) var ready = false
+  let bundleURL = Bundle.main.bundleURL
   private let runningID = Bundle.main.object(forInfoDictionaryKey: "SimplePDFBuildID") as? String
   private var timer: Timer?
 
@@ -23,7 +25,7 @@ enum DockArtwork {
     return id != runningID
   }
   func check() {
-    let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
+    let url = bundleURL.appendingPathComponent("Contents/Info.plist")
     let changed = runningID.flatMap { current in
       (try? Data(contentsOf: url)).map { Self.isReplacement($0, runningID: current, identifier: Bundle.main.bundleIdentifier ?? "") }
     } ?? false
@@ -35,7 +37,33 @@ enum DockArtwork {
   func start() {
     guard runningID != nil else { return }
     check()
-    timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in Task { @MainActor in self.check() } }
+    timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in Task { @MainActor in self.check() } }
     timer?.tolerance = 1
+  }
+}
+
+struct UpdateChip: View {
+  @ViewState private var showing = false
+  var body: some View {
+    Button { showing = true } label: {
+      Image(systemName: "arrow.up.circle")
+        .foregroundStyle(Color.accentColor)
+        .frame(width: 25, height: 23)
+        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Update ready")
+    .help("Restart to use the installed update")
+    .popover(isPresented: $showing, arrowEdge: .bottom) {
+      VStack(alignment: .leading, spacing: 10) {
+        Text("Update ready").font(.headline)
+        Text("Restart SimplePDF to use the new build. Your documents will reopen.")
+        HStack {
+          Spacer()
+          Button("Later") { showing = false }.keyboardShortcut(.cancelAction)
+          Button("Restart") { showing = false; App.shared.restartForUpdate() }.keyboardShortcut(.defaultAction)
+        }
+      }.padding().frame(width: 265)
+    }
   }
 }

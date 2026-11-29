@@ -8,7 +8,7 @@ private let markTools: [(String, String, PDFAnnotationSubtype)] = [
 ]
 private let swatches: [(String, NSColor)] = [
   ("Yellow", .systemYellow), ("Orange", .systemOrange), ("Green", .systemGreen),
-  ("Blue", .systemBlue), ("Pink", .systemPink), ("Purple", .systemPurple),
+  ("Blue", .systemBlue), ("Red", .systemRed), ("Purple", .systemPurple),
 ]
 
 extension PDFAnnotation {
@@ -166,6 +166,14 @@ private struct PaletteControls: View {
   }
   private func handle(_ event: NSEvent) -> NSEvent? {
     guard event.window === reader.window else { return event }
+    let controls = reader.readingPane.controls
+    if event.type == .keyDown, reader.readingPane.pageField.currentEditor() != nil { return event }
+    if event.type != .keyDown, !controls.isHidden,
+      controls.bounds.contains(controls.convert(event.locationInWindow, from: nil)) {
+      down = nil
+      dismiss()
+      return event
+    }
     let p = canvas.convert(event.locationInWindow, from: nil)
     switch event.type {
     case .leftMouseDown:

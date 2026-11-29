@@ -52,14 +52,51 @@ func textAppearance(_ text: String, size: CGSize) throws -> String {
 }
 final class Canvas: PDFView {
   weak var reader: Reader?
+  override func keyDown(with event: NSEvent) {
+    guard let reader, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else {
+      super.keyDown(with: event)
+      return
+    }
+    switch event.specialKey {
+    case .leftArrow: reader.previousPage()
+    case .rightArrow: reader.nextPage()
+    case .pageUp where reader.fitsPage || displayMode == .singlePage: reader.previousPage()
+    case .pageDown where reader.fitsPage || displayMode == .singlePage: reader.nextPage()
+    case .upArrow where displayMode == .singlePage: reader.previousPage()
+    case .downArrow where displayMode == .singlePage: reader.nextPage()
+    case .upArrow, .downArrow:
+      guard let scroll = documentView?.enclosingScrollView else { super.keyDown(with: event); return }
+      let clip = scroll.contentView
+      var visible = clip.bounds
+      let down = event.specialKey == .downArrow
+      visible.origin.y += (down == clip.isFlipped ? 1 : -1) * visible.height * 0.10
+      clip.scroll(to: clip.constrainBoundsRect(visible).origin)
+      scroll.reflectScrolledClipView(clip)
+    default: super.keyDown(with: event)
+    }
+  }
+  override func magnify(with event: NSEvent) { reader?.leaveFit(); super.magnify(with: event) }
+  override func smartMagnify(with event: NSEvent) { reader?.leaveFit(); super.smartMagnify(with: event) }
+  override func perform(_ action: PDFAction) {
+    if action is PDFActionGoTo, let reader { reader.visit { super.perform(action) } }
+    else { super.perform(action) }
+  }
   // PDFKit can release materialized pages and reconstruct their annotations from disk.
   // Retain just the pages whose display annotations differ from the source.
   private var adjustedPages: [PDFPage] = []
 
-  func display(_ pdf: PDFDocument) {
+  override func setFrameSize(_ newSize: NSSize) {
+    // PDFKit may move currentPage to an adjacent page while laying out mixed page sizes.
+    let anchor = newSize != frame.size && reader?.fitsPage == true ? currentPage : nil
+    super.setFrameSize(newSize)
+    if let anchor { reader?.refitAfterResize(anchor) }
+  }
+
+  nonisolated static func prepare(_ pdf: PDFDocument) -> [PDFPage] {
     var adjusted: [PDFPage] = []
     let source = pdf.documentRef
     for index in 0..<pdf.pageCount {
+      if Task.isCancelled { break }
       if let source, !Self.hasPopupReference(source.page(at: index + 1)) { continue }
       if let page = pdf.page(at: index), Self.hideEmptyMarkupPopups(on: page) {
         adjusted.append(page)
@@ -67,12 +104,16 @@ final class Canvas: PDFView {
     }
     // Prepare before assignment. In continuous mode PDFKit creates clickable note
     // controls while laying out neighboring pages, before visibility notifications.
-    adjustedPages = adjusted
+    return adjusted
+  }
+
+  func display(_ pdf: PDFDocument, prepared: [PDFPage]? = nil) {
+    adjustedPages = prepared ?? Self.prepare(pdf)
     document = pdf
   }
 
   // Inspect only the page dictionary so unannotated pages need no PDFKit objects.
-  private static func hasPopupReference(_ page: CGPDFPage?) -> Bool {
+  nonisolated private static func hasPopupReference(_ page: CGPDFPage?) -> Bool {
     var array: CGPDFArrayRef?
     guard let dictionary = page?.dictionary,
       CGPDFDictionaryGetArray(dictionary, "Annots", &array), let array else { return false }
@@ -87,7 +128,7 @@ final class Canvas: PDFView {
 
   // PDFKit draws a comment badge even for a closed popup with no comment.
   // Only the reader's display objects change. Saves start from the original PDF bytes.
-  static func hideEmptyMarkupPopups(on page: PDFPage) -> Bool {
+  @discardableResult nonisolated static func hideEmptyMarkupPopups(on page: PDFPage) -> Bool {
     let annotations = page.annotations
     let reply = PDFAnnotationKey(rawValue: "/IRT")
     guard !annotations.contains(where: { $0.value(forAnnotationKey: reply) != nil }) else { return false }

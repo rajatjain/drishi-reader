@@ -15,7 +15,10 @@ The script creates an ad-hoc-signed app for the build machine’s architecture a
 
 ## Reading and editing
 
+- Launching SimplePDF restores the previous windows, selected tabs, and saved reading positions. Files that have moved or become unavailable are skipped.
+- Restored tabs load their PDF when selected. A matching saved page preview can appear while the live reader opens. The Pages sidebar renders visible thumbnails on demand. SimplePDF keeps up to 128 MiB of renders in its local cache and skips disk caching for encrypted documents and unsaved edits.
 - **⌘T** opens Recents in a new tab. **⌘N** opens Recents in a separate window. **Resume** and **⌘O** open the PDF in the current Recents tab. From a reader, **⌘O** opens another PDF alongside it. Opening a PDF that is already open focuses its existing tab. **⌘L** shows the library.
+- Hover near the bottom center of the reading pane for navigation and zoom. The chevrons and Left/Right keys turn pages. In Fit Page, Page Up and Page Down fit the whole destination page. Up/Down scroll in continuous view and turn pages in single-page view. The View menu also offers reading history. Press **⌘G**, type a page number, and press Return to jump. **View → Fit Page (⌘1)** keeps the whole page fitted as the window resizes and shows its current zoom in the toolbar. **View → Actual Size (⌘2)** selects a fixed 100% zoom. Under **Settings → View**, choose **Always show** to keep the toolbar visible. **⌘F** searches the document.
 - Select text to open the annotation palette. Choose a swatch or **Custom…**, then Highlight, Underline, or Strikethrough. Hover over an existing text mark to see the marked lines. Click it to change its color or style, edit its comment, or delete it.
 - Use **Add Text** or **Add Image**, drag the new object to move it, and drag its lower-right handle to resize it. Double-click added text to edit it.
 - Drop a page, PDF, or image between thumbnails. Within the same PDF a page moves. Across windows a page is copied. Photos fit the adjacent page’s dimensions. Use a thumbnail’s context menu to delete a page.

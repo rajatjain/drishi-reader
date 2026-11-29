@@ -25,8 +25,9 @@ final class ThumbnailCell: NSView {
   let caption: NSTextField
   private let border = NSView()
 
-  init(image: NSImage, pageNumber: Int, inverted: Bool, current: Bool) {
-    paper = NSImageView(image: image)
+  init(image: NSImage?, pageNumber: Int, inverted: Bool, current: Bool) {
+    paper = NSImageView()
+    paper.image = image
     caption = NSTextField(labelWithString: String(pageNumber))
     super.init(frame: .zero)
     paper.imageScaling = .scaleProportionallyUpOrDown
@@ -52,6 +53,7 @@ final class ThumbnailCell: NSView {
     border.frame = paper.frame.insetBy(dx: -1, dy: -1)
     caption.frame = NSRect(x: 0, y: 5, width: bounds.width, height: 16)
   }
+  func setImage(_ image: NSImage) { paper.image = image; needsLayout = true }
   func setCurrent(_ current: Bool) {
     border.layer?.borderWidth = current ? 2 : 0.5
     border.layer?.borderColor = (current ? NSColor.controlAccentColor : .separatorColor).cgColor
@@ -71,6 +73,8 @@ extension Sidebar {
     scroll.autohidesScrollers = true
     scroll.drawsBackground = false
     scroll.documentView = self
+    scroll.contentView.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(self, selector: #selector(scheduleThumbnails), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
 
     searchField.placeholderString = "Search Bookmarks"
     searchField.setAccessibilityLabel("Search bookmarks")
@@ -90,9 +94,9 @@ extension Sidebar {
     header.orientation = .vertical
     header.alignment = .centerX
     header.spacing = 8
-    searchField.isHidden = true
+    searchField.isHidden = !bookmarks
     emptyMessage.isHidden = true
-    addButton.isHidden = true
+    addButton.isHidden = !bookmarks
     let footer = NSStackView(views: [addButton])
     footer.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 0)
     let column = NSStackView(views: [header, scroll, footer])

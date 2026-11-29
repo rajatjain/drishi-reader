@@ -49,6 +49,7 @@ struct Entry: Codable {
 }
 final class Store {
   static let shared = Store()
+  let renderCache: RenderCache
   let folder: URL
   private let queue = DispatchQueue(label: "SimplePDF.library")
   private var db: OpaquePointer?
@@ -61,6 +62,8 @@ final class Store {
   }
   var persistenceIssue: String? { queue.sync { lastError } }
   init(directory: URL? = nil) {
+    let cacheRoot = directory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("SimplePDF")
+    renderCache = RenderCache(directory: cacheRoot.appendingPathComponent("Renders-v1"))
     folder =
       directory
       ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

@@ -8,10 +8,12 @@ import UniformTypeIdentifiers
   let update = InstalledUpdate()
   var iconName: String?
   var restartRequested = false
+  private var terminating = false
   let model = LibraryModel()
   var readers: [Reader] = []
   private(set) var libraryWindows: [WorkspaceWindow] = []
   var settingsWindow: NSWindow?
+  var assemblingSession = false
   private var activeWorkspace: WorkspaceWindow? {
     (NSApp.keyWindow as? WorkspaceWindow) ?? (NSApp.mainWindow as? WorkspaceWindow)
   }
@@ -19,8 +21,8 @@ import UniformTypeIdentifiers
   func applicationDidFinishLaunching(_ n: Notification) {
     menu()
     update.start()
-    restoreRestart()
     appearance()
+    if readers.isEmpty && libraryWindows.isEmpty { restoreLastWorkspace() }
     appearanceObserver = NSApp.observe(\.effectiveAppearance) { _, _ in
       DispatchQueue.main.async { App.shared.readers.forEach { $0.applyAppearance() } }
     }
@@ -49,7 +51,10 @@ import UniformTypeIdentifiers
   func application(_ sender: NSApplication, open urls: [URL]) { urls.forEach { open($0) } }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
-    if !flag { library() }
+    if !flag && readers.isEmpty && libraryWindows.isEmpty {
+      restoreLastWorkspace()
+      if readers.isEmpty && libraryWindows.isEmpty { library() }
+    } else if !flag { activeWorkspace?.makeKeyAndOrderFront(nil) }
     return true
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -60,53 +65,64 @@ import UniformTypeIdentifiers
     if restartRequested {
       do { try scheduleRestart() } catch { restartRequested = false; alert(error); return .terminateCancel }
     }
+    saveWorkspace()
+    terminating = true
     return .terminateNow
   }
-  @objc func reviewUpdate() {
+  func restartForUpdate() {
     update.check()
     guard update.ready else { return }
-    let prompt = NSAlert()
-    prompt.messageText = "Update ready"
-    prompt.informativeText = "Restart SimplePDF to use the installed build. Your open documents will reopen."
-    prompt.addButton(withTitle: "Restart")
-    prompt.addButton(withTitle: "Later").keyEquivalent = "\u{1b}"
-    if prompt.runModal() == .alertFirstButtonReturn { restartRequested = true; NSApp.terminate(nil) }
+    restartRequested = true
+    NSApp.terminate(nil)
   }
   private func scheduleRestart() throws {
     let token = UUID().uuidString
     let file = Store.shared.folder.appendingPathComponent("restart-" + token + ".json")
-    var groups: [[String]] = []
-    var seen = Set<ObjectIdentifier>()
-    let windows = readers.compactMap { $0.window } + libraryWindows
-    for window in windows where !seen.contains(ObjectIdentifier(window)) {
-      let tabs = window.tabbedWindows ?? [window]
-      let paths = tabs.map { tab in readers.first { $0.window === tab }?.url.path ?? "" }
-      groups.append(paths)
-      seen.formUnion(tabs.map(ObjectIdentifier.init))
-    }
-    try JSONEncoder().encode(groups).write(to: file, options: .atomic)
+    try JSONEncoder().encode(workspaceSnapshot()).write(to: file, options: .atomic)
     let helper = Process()
     helper.executableURL = URL(fileURLWithPath: "/bin/sh")
     helper.arguments = ["-c", """
       while kill -0 "$1" 2>/dev/null; do sleep 0.3; done
       exec /usr/bin/open -n -a "$2" --args --resume-update "$3"
-      """, "simplepdf-restart", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath, token]
+      """, "simplepdf-restart", String(ProcessInfo.processInfo.processIdentifier), update.bundleURL.path, token]
     do { try helper.run() } catch { try? FileManager.default.removeItem(at: file); throw error }
   }
-  private func restoreRestart() {
+  private var sessionFile: URL { Store.shared.folder.appendingPathComponent("Reading session.json") }
+  private func workspaceSnapshot() -> ReadingSession {
+    ReadingSession(readers: readers, libraries: libraryWindows, frontToBack: NSApp.orderedWindows)
+  }
+  private func saveWorkspace() {
+    guard NSApp.delegate === self, !terminating, !readers.isEmpty || !libraryWindows.isEmpty else { return }
+    do { try JSONEncoder().encode(workspaceSnapshot()).write(to: sessionFile, options: .atomic) }
+    catch { NSLog("Could not save the SimplePDF session: %@", error.localizedDescription) }
+  }
+  func closingLastWorkspace(_ window: NSWindow?) {
+    guard let window, readers.count + libraryWindows.count == 1,
+      readers.first?.window === window || libraryWindows.first === window else { return }
+    saveWorkspace()
+  }
+  private func restoreLastWorkspace() {
     let args = ProcessInfo.processInfo.arguments
-    guard let i = args.firstIndex(of: "--resume-update"), i + 1 < args.count,
-      let id = UUID(uuidString: args[i+1]) else { return }
-    let file = Store.shared.folder.appendingPathComponent("restart-" + id.uuidString + ".json")
-    guard let data = try? Data(contentsOf: file), let groups = try? JSONDecoder().decode([[String]].self, from: data) else { return }
-    try? FileManager.default.removeItem(at: file)
-    for paths in groups {
-      var parent: WorkspaceWindow?
-      for path in paths {
-        let next = showLibraryTab(in: parent)
-        if !path.isEmpty { open(URL(fileURLWithPath: path), from: next) }
-        parent = next
+    var handoff: URL?
+    if let i = args.firstIndex(of: "--resume-update"), i + 1 < args.count,
+       let token = UUID(uuidString: args[i+1]) {
+      handoff = Store.shared.folder.appendingPathComponent("restart-" + token.uuidString + ".json")
+    }
+    for file in [handoff, sessionFile].compactMap({ $0 }) {
+      guard let data = try? Data(contentsOf: file) else { continue }
+      let decoder = JSONDecoder()
+      let session = (try? decoder.decode(ReadingSession.self, from: data))
+        ?? (try? decoder.decode([[String]].self, from: data)).map(ReadingSession.init(legacy:))
+      guard let session else { continue }
+      session.restore(in: self, store: .shared)
+      if file == handoff {
+        try? FileManager.default.removeItem(at: file)
       }
+      return
+    }
+    // Older builds only recorded recently opened documents.
+    if let last = Store.shared.entries().first(where: { FileManager.default.isReadableFile(atPath: $0.path) }) {
+      ReadingSession(legacy: [[last.path]]).restore(in: self, store: .shared)
     }
   }
   func release(_ reader: Reader) {
@@ -115,24 +131,82 @@ import UniformTypeIdentifiers
   }
   func open(_ url: URL) { open(url, from: activeWorkspace) }
 
-  func open(_ url: URL, from parent: WorkspaceWindow?, document: PDFDocument? = nil) {
+  func open(_ url: URL, from parent: WorkspaceWindow?, document: PDFDocument? = nil, sessionTab: ReadingSession.Tab? = nil, prepared: [PDFPage]? = nil) {
     if let existing = readers.first(where: { $0.url == url.standardizedFileURL }) {
       existing.window?.makeKeyAndOrderFront(nil)
       return
     }
+    if sessionTab == nil, let pending = libraryWindows.first(where: { $0.representedURL?.standardizedFileURL == url.standardizedFileURL && $0.pendingTab != nil }) {
+      pending.makeKeyAndOrderFront(nil)
+      loadPending(pending)
+      return
+    }
     do {
-      let reusable = parent?.libraryPage != nil ? parent : nil
+      let reusable = parent?.libraryPage != nil || (sessionTab != nil && parent?.pendingTab != nil) ? parent : nil
       let previousFrame = reusable?.frame
-      let reader = try Reader(url: url, store: reusable?.libraryPage?.store ?? .shared, in: reusable, document: document)
+      let reader = try Reader(url: url, store: reusable?.pendingStore ?? reusable?.libraryPage?.store ?? .shared, in: reusable, document: document, sessionTab: sessionTab, prepared: prepared)
       guard let window = reader.window else { return }
       readers.append(reader)
-      if let reusable { libraryWindows.removeAll { $0 === reusable } }
+      if let reusable {
+        reusable.cancelPendingLoad(); reusable.pendingTab = nil; reusable.pendingStore = nil
+        libraryWindows.removeAll { $0 === reusable }
+      }
       else if let parent { parent.addTabbedWindow(window, ordered: .above) }
       reader.showWindow(nil)
       window.makeKeyAndOrderFront(nil)
       if let previousFrame, !window.styleMask.contains(.fullScreen) { window.setFrame(previousFrame, display: true) }
+      if let sessionTab { reader.finishOpening(sessionTab, position: reader.entry.position) }
       model.revision += 1
-    } catch { alert(error) }
+    } catch {
+      if parent?.pendingTab != nil { parent?.close() }
+      alert(error)
+    }
+  }
+
+  func windowDidBecomeKey(_ notification: Notification) {
+    if let w = notification.object as? WorkspaceWindow { loadPending(w) }
+  }
+  func windowDidResignKey(_ notification: Notification) {
+    guard let w = notification.object as? WorkspaceWindow, w.pendingTab != nil else { return }
+    DispatchQueue.main.async {
+      if let selected = w.tabGroup?.selectedWindow, selected !== w { w.cancelPendingLoad() }
+    }
+  }
+  func loadPending(_ w: WorkspaceWindow) {
+    guard !assemblingSession, w.loadTask == nil, let tab = w.pendingTab, let path = tab.path,
+          let store = w.pendingStore, let surface = w.contentView as? PendingDocumentView else { return }
+    let url = URL(fileURLWithPath: path).standardizedFileURL
+    let revision = RenderRevision(url)
+    let position = store.entry(url)?.position
+    if let revision, let zoom = tab.zoom,
+       defaults.object(forKey: "remember") as? Bool != false {
+      var state = PreviewState(revision: revision, page: position?.page ?? 0, x: position?.x ?? 0, y: position?.y ?? 1,
+        zoom: zoom, fit: tab.fitsPage == true, hiddenSidebar: tab.sidebarHidden == true,
+        dark: w.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
+        layout: defaults.string(forKey: "layout") ?? "Continuous scroll", sidebarWidth: tab.sidebarWidth ?? 228, windowSize: w.frame.size,
+        backingScale: w.backingScaleFactor)
+      state.setCenter(page: tab.centerPage, point: tab.centerPoint)
+      w.previewLoad = Task {
+        if let (image, rect) = await store.renderCache.preview(for: url, state: state),
+           !Task.isCancelled, w.contentView === surface, w.frame.size == state.windowSize,
+           w.backingScaleFactor == state.backingScale, RenderRevision(url) == revision {
+          surface.show(image, rect: rect, dark: state.dark)
+        }
+      }
+    }
+    w.loadTask = Task {
+      let worker = Task.detached(priority: .userInitiated) { () -> (PDFDocument, [PDFPage]?)? in
+        guard let pdf = PDFDocument(url: url) else { return nil }
+        return (pdf, pdf.isLocked ? nil : Canvas.prepare(pdf))
+      }
+      let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+      guard !Task.isCancelled, w.pendingTab != nil, w.contentView === surface else { return }
+      w.loadTask = nil
+      if let selected = w.tabGroup?.selectedWindow, selected !== w { return }
+      guard let result else { w.close(); alert(Failure("Could not open “" + url.lastPathComponent + "”.")); return }
+      if RenderRevision(url) != revision { w.cancelPendingLoad(); loadPending(w); return }
+      open(url, from: w, document: result.0, sessionTab: tab, prepared: result.1)
+    }
   }
 
   @objc func pick() {
@@ -153,20 +227,27 @@ import UniformTypeIdentifiers
   @objc func newTab() { showLibraryTab(in: activeWorkspace) }
   @objc func newWindow() { showLibraryTab(in: nil) }
 
-  @discardableResult func showLibraryTab(in parent: WorkspaceWindow?, shelf: Shelf = .recent, store: Store = .shared) -> WorkspaceWindow {
+  @discardableResult func showLibraryTab(in parent: WorkspaceWindow?, shelf: Shelf = .recent, store: Store = .shared, pending: ReadingSession.Tab? = nil) -> WorkspaceWindow {
     let w = WorkspaceWindow(
       contentRect: NSRect(x: 0, y: 0, width: 940, height: 630),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered, defer: false)
     w.isReleasedWhenClosed = false
     w.tabbingIdentifier = "SimplePDF.Documents"
     w.title = shelf.rawValue
     w.tab.title = shelf.rawValue
-    let page = LibraryPage(window: w, shelf: shelf, store: store)
-    w.libraryPage = page
-    let host = NSHostingController(rootView: LibraryView(page: page).frame(minWidth: 680, minHeight: 420))
-    host.sizingOptions = [.minSize]
-    w.contentViewController = host
+    if let pending, let path = pending.path {
+      let url = URL(fileURLWithPath: path)
+      w.pendingTab = pending; w.pendingStore = store
+      w.title = url.lastPathComponent; w.tab.title = url.lastPathComponent; w.representedURL = url
+      w.contentView = PendingDocumentView(frame: .zero)
+    } else {
+      let page = LibraryPage(window: w, shelf: shelf, store: store)
+      w.libraryPage = page
+      let host = NSHostingController(rootView: LibraryView(page: page).frame(minWidth: 680, minHeight: 420))
+      host.sizingOptions = [.minSize]
+      w.contentViewController = host
+    }
     w.setContentSize(NSSize(width: 940, height: 630))
     w.delegate = self
     libraryWindows.append(w)
@@ -185,6 +266,8 @@ import UniformTypeIdentifiers
 
   func windowWillClose(_ notification: Notification) {
     guard let w = notification.object as? WorkspaceWindow else { return }
+    closingLastWorkspace(w)
+    w.cancelPendingLoad(); w.pendingTab = nil; w.pendingStore = nil
     w.libraryPage = nil
     libraryWindows.removeAll { $0 === w }
   }
@@ -246,7 +329,11 @@ import UniformTypeIdentifiers
     for (s, sel, k) in [
       ("Toggle Sidebar", #selector(Reader.toggleSidebar), ""),
       ("Zoom In", #selector(Reader.zoomInAction), "+"),
-      ("Zoom Out", #selector(Reader.zoomOutAction), "-"), ("Fit Page", #selector(Reader.fit), "0"),
+      ("Zoom Out", #selector(Reader.zoomOutAction), "-"),
+      ("Fit Page", #selector(Reader.fit), "1"),
+      ("Actual Size", #selector(Reader.actualSize), "2"),
+      ("Back in Reading History", #selector(Reader.historyBack), ""),
+      ("Forward in Reading History", #selector(Reader.historyForward), ""),
       ("Go to Page…", #selector(Reader.goPage), "g"),
     ] { view.addItem(menuItem(s, sel, k)) }
     let tools = group("Tools")

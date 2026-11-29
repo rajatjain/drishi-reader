@@ -15,6 +15,7 @@ import Testing
   #expect(view.bounds.height >= 420)
   #expect(max(window.minSize.width, window.contentMinSize.width) >= 680)
   #expect(max(window.minSize.height, window.contentMinSize.height) >= 420)
+  #expect(abs(view.convert(view.bounds, to: nil).maxY - window.contentLayoutRect.maxY) < 1)
 }
 
 @Test func recentlyReadDocumentPrecedesAnEarlierOpen() {
@@ -51,6 +52,9 @@ import Testing
   #expect(tab.libraryPage == nil)
   #expect(app.readers.first(where: { $0.url == url })?.window === tab)
   #expect(tab.tabbedWindows?.contains(first) == true)
+  let libraryContent = try #require(tab.contentView)
+  libraryContent.layoutSubtreeIfNeeded()
+  #expect(abs(libraryContent.convert(libraryContent.bounds, to: nil).maxY - tab.contentLayoutRect.maxY) < 1)
   #expect(tab.frame == frame)
   let independent = app.showLibraryTab(in: nil, store: store)
   defer { independent.close() }

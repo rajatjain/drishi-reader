@@ -115,8 +115,7 @@ struct LibraryView: View {
     }
     .toolbar {
       if update.ready {
-        Button("Update ready", systemImage: "arrow.up.circle") { App.shared.reviewUpdate() }
-          .help("Restart to use the installed update")
+        UpdateChip()
       }
     }
     .onChange(of: page.shelf) { _, s in
@@ -200,6 +199,7 @@ struct SettingsView: View {
   @AppStorage("matchDockPalette") var matchDockPalette = false
   @AppStorage("zoom") var zoom = "Fit page"
   @AppStorage("layout") var layout = "Continuous scroll"
+  @AppStorage("alwaysShowReadingToolbar") var alwaysShowToolbar = false
   @AppStorage("remember") var remember = true
   var body: some View {
     TabView {
@@ -229,11 +229,15 @@ struct SettingsView: View {
         Picker("Page layout", selection: $layout) {
           ForEach(["Continuous scroll", "Single page"], id: \.self) { Text($0) }
         }
+        Picker("Reading toolbar", selection: $alwaysShowToolbar) {
+          Text("Automatically hide after 5 seconds").tag(false)
+          Text("Always show").tag(true)
+        }
         Toggle("Remember reading position", isOn: $remember)
         Text(
           "Local PDFs remember your place on this Mac. Opened Drive PDFs remain available offline."
         ).font(.caption).foregroundStyle(.secondary)
-      }.tabItem { Label("Reading", systemImage: "book") }
+      }.tabItem { Label("View", systemImage: "book") }
       Form {
         if let c = drive.credentials {
           LabeledContent("Google Drive", value: c.account)
@@ -258,6 +262,9 @@ struct SettingsView: View {
         if !drive.status.isEmpty { Text(drive.status).font(.caption) }
       }.tabItem { Label("Google Drive", systemImage: "externaldrive") }
     }.formStyle(.grouped).padding(12).frame(width: 480, height: 300)
+      .onChange(of: alwaysShowToolbar) { _, _ in App.shared.readers.forEach { $0.readingPane.reveal() } }
+      .onChange(of: zoom) { _, _ in App.shared.readers.forEach { $0.applyDefaultZoom() } }
+      .onChange(of: layout) { _, _ in App.shared.readers.forEach { $0.applyLayout() } }
       .onChange(of: matchDockPalette) { _, _ in App.shared.appearance() }
       .onChange(of: mode) { _, _ in App.shared.appearance() }.onChange(of: palette) { _, _ in
         App.shared.appearance()

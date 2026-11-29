@@ -1,9 +1,10 @@
 import AppKit
 import PDFKit
+import SwiftUI
 import QuartzCore
 import UniformTypeIdentifiers
 
-final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
+final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation {
   let store: Store
   let url: URL, identity = UUID().uuidString
   var pdf: PDFDocument
@@ -11,7 +12,9 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
   let sidebar = Sidebar()
   let switcher = NSSegmentedControl(
     labels: ["Pages", "Bookmarks"], trackingMode: .selectOne, target: nil, action: nil)
-  let pageLabel = NSTextField(labelWithString: "")
+  lazy var readingPane = ReadingPane(self)
+  private(set) var fitsPage = false
+  private var pendingFit: DispatchWorkItem?
   let cloudLabel = NSTextField(labelWithString: "")
   let split = NSSplitView()
   var rustDraft: Data?
@@ -37,7 +40,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
   var restoring = true, readingWork: DispatchWorkItem?
   var refreshTimer: Timer?
   var positionKeyCache: (PDFPage, String)?
-  init(url: URL, store: Store = .shared, in existing: WorkspaceWindow? = nil, document: PDFDocument? = nil) throws {
+  init(url: URL, store: Store = .shared, in existing: WorkspaceWindow? = nil, document: PDFDocument? = nil, sessionTab: ReadingSession.Tab? = nil, prepared: [PDFPage]? = nil) throws {
     self.store = store
     self.url = url.standardizedFileURL
     openingEntry =
@@ -85,24 +88,29 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     w.isReleasedWhenClosed = false
     if existing == nil { w.center() }
     canvas.reader = self
-    canvas.display(doc)
-    canvas.autoScales = true
+    canvas.display(doc, prepared: prepared)
+    canvas.autoScales = false
+    canvas.minScaleFactor = 0.001
+    canvas.maxScaleFactor = 64
     canvas.displaysPageBreaks = true
     canvas.displayMode =
       defaults.string(forKey: "layout") == "Single page" ? .singlePage : .singlePageContinuous
-    sidebar.configure(self)
+    sidebar.configure(self, bookmarks: sessionTab?.bookmarks == true)
     switcher.target = self
     switcher.action = #selector(toggleMode)
-    switcher.selectedSegment = 0
+    switcher.selectedSegment = sidebar.bookmarks ? 1 : 0
     let side = sidebar.pane(switcher: switcher)
     split.isVertical = true
     split.dividerStyle = .thin
     split.addArrangedSubview(side)
-    split.addArrangedSubview(canvas)
+    split.addArrangedSubview(readingPane)
     w.contentView = split
-    split.setPosition(228, ofDividerAt: 0)
+    w.initialFirstResponder = canvas
+    w.makeFirstResponder(canvas)
+    split.setPosition(sessionTab?.sidebarWidth ?? 228, ofDividerAt: 0)
+    side.isHidden = sessionTab?.sidebarHidden == true
     split.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
-    let bar = NSToolbar(identifier: "Reader")
+    let bar = NSToolbar(identifier: openingEntry.driveID == nil ? "LocalReader" : "DriveReader")
     bar.delegate = self
     bar.displayMode = .iconOnly
     w.toolbar = bar
@@ -110,7 +118,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     NotificationCenter.default.addObserver(
       self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: canvas)
     NotificationCenter.default.addObserver(
-      self, selector: #selector(viewChanged), name: .PDFViewScaleChanged, object: canvas)
+      self, selector: #selector(scaleChanged), name: .PDFViewScaleChanged, object: canvas)
     if let clip = canvas.documentView?.enclosingScrollView?.contentView {
       clip.postsBoundsChangedNotifications = true
       NotificationCenter.default.addObserver(
@@ -120,32 +128,38 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     _ = markupPalette
     sidebar.reload()
     pageChanged()
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      if defaults.string(forKey: "zoom") == "Actual size" {
-        self.canvas.autoScales = false
-        self.canvas.scaleFactor = 1
-      }
-      self.restore(record.position)
-      self.restoring = false
-    }
+    DispatchQueue.main.async { [weak self] in self?.finishOpening(sessionTab, position: record.position) }
     refreshTimer = Timer.scheduledTimer(withTimeInterval: 12, repeats: true) { [weak self] _ in
       self?.checkUpdates()
     }
     captureDiskStamp()
   }
+  func finishOpening(_ tab: ReadingSession.Tab?, position: Position?) {
+    guard restoring else { return }
+    window?.contentView?.layoutSubtreeIfNeeded()
+    if tab?.fitsPage == true { fit() }
+    else if let zoom = tab?.zoom, zoom.isFinite, zoom > 0 { setZoom(zoom) }
+    else { applyDefaultZoom() }
+    if let tab, tab.revision == renderRevision, let page = tab.centerPage, let center = tab.centerPoint,
+       tab.readAt == position?.readAt, defaults.object(forKey: "remember") as? Bool != false {
+      returnTo(ReadingStop(page: page, center: center))
+    } else { restore(position) }
+    restoring = false
+    schedulePreview()
+    sidebar.scheduleThumbnails()
+  }
   required init?(coder: NSCoder) { fatalError() }
+  private(set) var renderRevision: RenderRevision?
   var stamp: Date?
   func captureDiskStamp() {
+    renderRevision = RenderRevision(url)
     stamp = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
   }
   func checkUpdates() {
-    if let issue = store.persistenceIssue {
-      cloudLabel.stringValue = issue
-    } else if entry.driveID == nil {
-      cloudLabel.stringValue = "On this Mac"
+    if entry.driveID != nil {
+      if let issue = store.persistenceIssue { cloudLabel.stringValue = issue }
+      Drive.shared.schedule()
     }
-    if entry.driveID != nil { Drive.shared.schedule() }
     let current = try? url.resourceValues(forKeys: [.contentModificationDateKey])
       .contentModificationDate
     if let current, current != stamp, !dirty, let d = PDFDocument(url: url), !d.isLocked {
@@ -153,7 +167,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
       captureDiskStamp()
     }
   }
-  func replace(_ doc: PDFDocument) {
+  func replace(_ doc: PDFDocument, changedPages: IndexSet? = nil) {
+    if changedPages == nil { previousStops.removeAll(); nextStops.removeAll() }
     markupPalette.dismiss()
     let position = entry.position
     restoring = true
@@ -162,7 +177,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     pdf = doc
     sidebar.collapsed.removeAll()
     canvas.display(doc)
-    sidebar.reload()
+    sidebar.documentChanged(on: changedPages)
     restore(position)
     restoring = false
   }
@@ -204,9 +219,52 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     readingMoved = false
     canResumeRemote = false
   }
+  private var previewTask: Task<Void, Never>?
+  private var lastPreview: PreviewState?
+  func schedulePreview() {
+    previewTask?.cancel()
+    guard !dirty, !restoring, !pdf.isEncrypted else { return }
+    previewTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(750))
+      guard !Task.isCancelled, let self, let w = window, w.isVisible, !dirty, !restoring,
+            canvas.currentSelection == nil, canvas.chosen == nil, let revision = renderRevision,
+            RenderRevision(url) == revision,
+            defaults.object(forKey: "remember") as? Bool != false else { return }
+      let position = entry.position
+      guard let visiblePage = canvas.currentPage, let destination = canvas.currentDestination?.page,
+            pdf.index(for: destination) == (position?.page ?? 0) else { return }
+      let pageRect = canvas.convert(visiblePage.bounds(for: canvas.displayBox), from: visiblePage)
+      let visible = pageRect.intersection(canvas.visibleRect)
+      guard !visible.isEmpty, pageRect.width > 0, pageRect.height > 0 else { return }
+      let crop = CGRect(x: (visible.minX-pageRect.minX)/pageRect.width,
+                        y: (visible.minY-pageRect.minY)/pageRect.height,
+                        width: visible.width/pageRect.width, height: visible.height/pageRect.height)
+      let rect = canvas.convert(visible, to: nil)
+      var state = PreviewState(revision: revision, page: position?.page ?? 0, x: position?.x ?? 0, y: position?.y ?? 1,
+        zoom: canvas.scaleFactor, fit: fitsPage, hiddenSidebar: split.arrangedSubviews[0].isHidden,
+        dark: w.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
+        layout: defaults.string(forKey: "layout") ?? "Continuous scroll", sidebarWidth: split.arrangedSubviews[0].frame.width, windowSize: w.frame.size,
+        backingScale: w.backingScaleFactor)
+      let stop = currentStop
+      state.setCenter(page: stop?.page, point: stop?.center)
+      guard lastPreview != state, window?.tabGroup?.selectedWindow == nil || window?.tabGroup?.selectedWindow === window else { return }
+      await store.renderCache.savePreview(for: url, state: state, visiblePage: pdf.index(for: visiblePage),
+                                         pageSize: pageRect.size, crop: crop, rect: rect)
+      if !Task.isCancelled { lastPreview = state }
+    }
+  }
+  private var refreshControlsPending = false
   @objc func viewChanged() {
+    if !refreshControlsPending {
+      refreshControlsPending = true
+      DispatchQueue.main.async { [weak self] in
+        self?.refreshControlsPending = false
+        self?.readingPane.refresh()
+      }
+    }
     canvas.refreshHandle()
     guard !restoring, window?.isKeyWindow == true else { return }
+    schedulePreview()
     readingMoved = true
     readingWork?.cancel()
     let work = DispatchWorkItem { [weak self] in self?.remember() }
@@ -215,7 +273,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
   }
   @objc func pageChanged() {
     let i = canvas.currentPage.map { pdf.index(for: $0) } ?? 0
-    pageLabel.stringValue = "\(i+1) of \(pdf.pageCount)"
+    readingPane.refresh()
+    scheduleFit()
     sidebar.selectPage(i)
     viewChanged()
   }
@@ -271,17 +330,23 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     let wasOnlyMarks = onlyNewMarks
     let destination = canvas.currentDestination
     let number = destination?.page.map { pdf.index(for: $0) }
-    replace(document)
+    var changedPages: IndexSet? = IndexSet()
+    for edit in edits {
+      if edit["kind"] as? String == "bookmark" { continue }
+      guard let kind = edit["kind"] as? String, ["mark", "editMarkup", "place", "resize", "remove"].contains(kind),
+            let page = edit["page"] as? Int else { changedPages = nil; break }
+      changedPages?.insert(page)
+    }
+    rustDraft = bytes
+    rustBaseLength = prefix
+    replace(document, changedPages: changedPages)
     if let number, let page = document.page(at: min(number, document.pageCount - 1)),
       let destination
     {
       canvas.go(to: PDFDestination(page: page, at: destination.point))
     }
     dirty = true
-    sidebar.reload()
     pageChanged()
-    rustDraft = bytes
-    rustBaseLength = prefix
     onlyNewMarks = wasOnlyMarks && !markIDs.isEmpty
     newMarks += markIDs
   }
@@ -323,7 +388,10 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
       rustDraft = nil
       rustBaseLength = nil
       dirty = false
+      sidebar.cancelThumbnails()
+      sidebar.scheduleThumbnails()
       remember()
+      schedulePreview()
       if entry.driveID != nil {
         cloudLabel.stringValue = "Waiting to sync"
         Drive.shared.schedule()
@@ -363,13 +431,16 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
   }
   func windowShouldClose(_ sender: NSWindow) -> Bool { permitClose() }
   func windowWillClose(_ notification: Notification) {
+    previewTask?.cancel()
+    sidebar.cancelThumbnails()
     markupPalette.stop()
     remember()
     readingWork?.cancel()
     refreshTimer?.invalidate()
+    App.shared.closingLastWorkspace(window)
     App.shared.release(self)
   }
-  func windowDidBecomeKey(_ notification: Notification) { checkUpdates() }
+  func windowDidBecomeKey(_ notification: Notification) { checkUpdates(); sidebar.scheduleThumbnails(); schedulePreview() }
   @objc func toggleMode() {
     sidebar.showBookmarks(switcher.selectedSegment == 1)
     pageChanged()
@@ -379,14 +450,137 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     v.isHidden.toggle()
     split.adjustSubviews()
   }
-  @objc func zoomInAction() { canvas.zoomIn(nil) }
-  @objc func zoomOutAction() { canvas.zoomOut(nil) }
-  @objc func fit() { canvas.autoScales = true }
-  @objc func goPage() {
-    guard let s = ask("Go to page (1–\(pdf.pageCount))"), let n = Int(s), n > 0, n <= pdf.pageCount,
-      let page = pdf.page(at: n - 1)
-    else { return }
+  struct ReadingStop: Equatable {
+    let page: Int
+    let center: CGPoint
+  }
+  private var previousStops: [ReadingStop] = []
+  private var nextStops: [ReadingStop] = []
+  var canGoBack: Bool { !previousStops.isEmpty }
+  var canGoForward: Bool { !nextStops.isEmpty }
+  var currentStop: ReadingStop? {
+    guard let page = canvas.currentPage, let clip = canvas.documentView?.enclosingScrollView?.contentView else { return nil }
+    let midpoint = NSPoint(x: clip.bounds.midX, y: clip.bounds.midY)
+    return ReadingStop(page: pdf.index(for: page), center: canvas.convert(canvas.convert(midpoint, from: clip), to: page))
+  }
+  func visit(_ action: () -> Void) {
+    let before = currentStop
+    action()
+    if let before, let after = currentStop, before != after {
+      previousStops.append(before)
+      nextStops.removeAll()
+      readingPane.refresh()
+    }
+  }
+  private func returnTo(_ stop: ReadingStop) {
+    guard let page = pdf.page(at: stop.page), let scroll = canvas.documentView?.enclosingScrollView else { return }
     canvas.go(to: page)
+    if fitsPage { fitCurrentPage(reveal: false) }
+    let clip = scroll.contentView
+    let point = clip.convert(canvas.convert(stop.center, from: page), from: canvas)
+    var rect = clip.bounds
+    rect.origin = NSPoint(x: point.x - rect.width / 2, y: point.y - rect.height / 2)
+    clip.scroll(to: clip.constrainBoundsRect(rect).origin)
+    scroll.reflectScrolledClipView(clip)
+    readingPane.refresh()
+  }
+  @objc func previousPage() { turnPage(by: -1) }
+  @objc func nextPage() { turnPage(by: 1) }
+  private func turnPage(by step: Int) {
+    guard let current = canvas.currentPage else { return }
+    let index = pdf.index(for: current)
+    guard (0..<pdf.pageCount).contains(index), (0..<pdf.pageCount).contains(index + step),
+          let page = pdf.page(at: index + step) else { return }
+    showPage(page)
+  }
+  func showPage(_ page: PDFPage) {
+    canvas.go(to: page)
+    if fitsPage { fitCurrentPage(page, reveal: true) }
+    readingPane.refresh()
+  }
+
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    switch item.action {
+    case #selector(historyBack): return canGoBack
+    case #selector(historyForward): return canGoForward
+    default: return true
+    }
+  }
+  @objc func historyBack() {
+    guard let here = currentStop, let stop = previousStops.popLast() else { return }
+    nextStops.append(here)
+    returnTo(stop)
+  }
+  @objc func historyForward() {
+    guard let here = currentStop, let stop = nextStops.popLast() else { return }
+    previousStops.append(here)
+    returnTo(stop)
+  }
+  @objc private func scaleChanged() { readingPane.refresh(); viewChanged() }
+  @objc func goPage() { readingPane.focusPage() }
+
+  func leaveFit() {
+    guard fitsPage else { return }
+    fitsPage = false
+    pendingFit?.cancel()
+    readingPane.refresh()
+  }
+  func setZoom(_ scale: CGFloat) {
+    leaveFit()
+    canvas.scaleFactor = scale
+    readingPane.refresh()
+  }
+  @objc func zoomInAction() {
+    if let next = ReadingPane.zoomSteps.first(where: { CGFloat($0) > canvas.scaleFactor * 100 + 0.01 }) {
+      setZoom(CGFloat(next) / 100)
+    } else { leaveFit(); canvas.zoomIn(nil) }
+  }
+  @objc func zoomOutAction() {
+    if let next = ReadingPane.zoomSteps.last(where: { CGFloat($0) < canvas.scaleFactor * 100 - 0.01 }) {
+      setZoom(CGFloat(next) / 100)
+    } else { leaveFit(); canvas.zoomOut(nil) }
+  }
+  func applyDefaultZoom() {
+    if defaults.string(forKey: "zoom") == "Actual size" { actualSize() } else { fit() }
+  }
+  @objc func actualSize() { setZoom(1) }
+  func applyLayout() {
+    canvas.displayMode = defaults.string(forKey: "layout") == "Single page" ? .singlePage : .singlePageContinuous
+    scheduleFit()
+  }
+  func refitAfterResize(_ page: PDFPage) {
+    guard !restoring, page.document === pdf else { return }
+    fitCurrentPage(page, reveal: true)
+  }
+  private func scheduleFit() {
+    guard fitsPage else { return }
+    pendingFit?.cancel()
+    let work = DispatchWorkItem { [weak self] in self?.fitCurrentPage(reveal: false) }
+    pendingFit = work
+    DispatchQueue.main.async(execute: work)
+  }
+  @objc func fit() {
+    fitsPage = true
+    fitCurrentPage(reveal: true)
+  }
+  private func fitCurrentPage(_ targetPage: PDFPage? = nil, reveal: Bool) {
+    guard fitsPage, let page = targetPage ?? canvas.currentPage, let docView = canvas.documentView,
+      let scroll = docView.enclosingScrollView, canvas.scaleFactor > 0 else { return }
+    let box = page.bounds(for: canvas.displayBox)
+    let rendered = canvas.convert(box, from: page)
+    let viewport = scroll.contentSize
+    guard rendered.width > 0, rendered.height > 0, viewport.width > 12, viewport.height > 12 else { return }
+    let scale = canvas.scaleFactor * min((viewport.width - 12) / rendered.width, (viewport.height - 12) / rendered.height)
+    if abs(scale - canvas.scaleFactor) > 0.0005 { canvas.scaleFactor = scale }
+    if reveal {
+      let clip = scroll.contentView
+      let target = clip.convert(canvas.convert(box, from: page), from: canvas)
+      var visible = clip.bounds
+      visible.origin = NSPoint(x: target.midX - visible.width / 2, y: target.midY - visible.height / 2)
+      clip.scroll(to: clip.constrainBoundsRect(visible).origin)
+      scroll.reflectScrolledClipView(clip)
+    }
+    readingPane.refresh()
   }
   @objc func findText() {
     guard let text = ask("Find in PDF") else { return }
@@ -395,7 +589,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
       ?? pdf.findString(text, fromSelection: nil, withOptions: .caseInsensitive)
     {
       canvas.setCurrentSelection(match, animate: true)
-      canvas.go(to: match)
+      visit { canvas.go(to: match) }
     } else {
       NSSound.beep()
     }
@@ -494,13 +688,16 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
       bar.insertItem(withItemIdentifier: id, at: bar.items.count)
     }
   }
-  let items = ["sidebar", "page", "zoomOut", "zoomIn", "fit", "find", "status"]
+  private var readerToolbarItems: [NSToolbarItem.Identifier] {
+    var items: [NSToolbarItem.Identifier] = [.init("sidebar"), .flexibleSpace]
+    if openingEntry.driveID != nil { items.append(.init("status")) }
+    return items
+  }
   func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    items.map { .init($0) } + [.flexibleSpace, .init("restart")]
+    readerToolbarItems + [.init("restart")]
   }
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    [.init("sidebar"), .flexibleSpace] + items.dropFirst().map { .init($0) }
-      + (App.shared.update.ready ? [.init("restart")] : [])
+    readerToolbarItems + (App.shared.update.ready ? [.init("restart")] : [])
   }
   func toolbar(
     _ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
@@ -509,40 +706,24 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     let t = NSToolbarItem(itemIdentifier: id)
     t.target = self
     if id.rawValue == "restart" {
-      t.target = App.shared
-      t.action = #selector(App.reviewUpdate)
+      let chip = NSHostingView(rootView: UpdateChip())
+      chip.frame.size = chip.fittingSize
+      t.view = chip
       t.label = "Update ready"
-      t.toolTip = "Restart to use the installed update"
-      t.image = NSImage(
-        systemSymbolName: "arrow.up.circle", accessibilityDescription: "Update ready")
-      return t
-    }
-    if id.rawValue == "page" {
-      let b = NSButton(title: pageLabel.stringValue, target: self, action: #selector(goPage))
-      b.bezelStyle = .inline
-      b.bind(.title, to: pageLabel, withKeyPath: "stringValue")
-      t.view = b
-      t.label = "Go to Page"
+      t.visibilityPriority = .high
       return t
     }
     if id.rawValue == "status" {
+      guard openingEntry.driveID != nil else { return nil }
       t.view = cloudLabel
       t.label = "Sync Status"
       cloudLabel.font = .preferredFont(forTextStyle: .caption1)
       return t
     }
-    let actions: [String: (String, String, Selector)] = [
-      "sidebar": ("Sidebar", "sidebar.left", #selector(toggleSidebar)),
-      "zoomOut": ("Zoom Out", "minus.magnifyingglass", #selector(zoomOutAction)),
-      "zoomIn": ("Zoom In", "plus.magnifyingglass", #selector(zoomInAction)),
-      "fit": ("Fit Page", "arrow.up.left.and.arrow.down.right", #selector(fit)),
-      "find": ("Find", "magnifyingglass", #selector(findText)),
-    ]
-    guard let (label, symbol, sel) = actions[id.rawValue] else { return nil }
-    t.label = label
-    t.toolTip = label
-    t.action = sel
-    t.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+    guard id.rawValue == "sidebar" else { return nil }
+    t.label = "Sidebar"
+    t.action = #selector(toggleSidebar)
+    t.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Sidebar")
     return t
   }
 }

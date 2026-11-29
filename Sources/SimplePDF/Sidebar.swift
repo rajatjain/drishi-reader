@@ -13,24 +13,28 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
   let addButton = NSButton(title: "Add Bookmark…", target: nil, action: nil)
   private var query: String { searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
   var pageSelection = false
-  let thumbnailCache = NSCache<PDFPage, NSImage>()
+  private let thumbnails = NSCache<NSNumber, NSImage>()
+  private var staleThumbnails = IndexSet()
+  private var loads: [Int: Task<Void, Never>] = [:]
+  private var generation = UUID().uuidString
+  private var updatePending = false
   let dragType = NSPasteboard.PasteboardType("app.simplepdf.page")
   struct Drag: Codable {
     let window: String
     let index: Int
   }
-  func configure(_ owner: Reader) {
+  func configure(_ owner: Reader, bookmarks: Bool = false) {
+    self.bookmarks = bookmarks
     reader = owner
     headerView = nil
     let col = NSTableColumn(identifier: .init("item"))
     addTableColumn(col)
     columnAutoresizingStyle = .uniformColumnAutoresizingStyle
     delegate = self
-    dataSource = self
     allowsEmptySelection = true
     style = .plain
     draggingDestinationFeedbackStyle = .regular
-    thumbnailCache.countLimit = 48
+    thumbnails.countLimit = 48
     registerForDraggedTypes([dragType, .fileURL, .tiff, .png])
     setDraggingSourceOperationMask([.copy, .move], forLocal: true)
     target = self
@@ -47,7 +51,13 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
   }
   func reload(invalidate: Bool = true) {
     pageSelection = true
-    if invalidate { thumbnailCache.removeAllObjects() }
+    cancelThumbnails()
+    if invalidate {
+      thumbnails.removeAllObjects()
+      staleThumbnails.removeAll()
+      generation = UUID().uuidString
+    }
+    if dataSource == nil { dataSource = self }
     let selected = bookmarks ? node : nil
     let filter = query
     nodes.removeAll(keepingCapacity: true)
@@ -201,13 +211,67 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
       }
       return v
     }
-    guard let pdf = reader?.pdf, (0..<pdf.pageCount).contains(row),
-      let page = pdf.page(at: row) else { return nil }
-    let image =
-      thumbnailCache.object(forKey: page)
-      ?? page.thumbnail(of: NSSize(width: 320, height: 320), for: .cropBox)
-    thumbnailCache.setObject(image, forKey: page)
-    return ThumbnailCell(image: image, pageNumber: row + 1, inverted: darkPages, current: isRowSelected(row))
+    let cell = ThumbnailCell(image: thumbnails.object(forKey: NSNumber(value: row)), pageNumber: row + 1,
+                             inverted: darkPages, current: isRowSelected(row))
+    scheduleThumbnails()
+    return cell
+  }
+  func documentChanged(on pages: IndexSet?) {
+    guard let pages else { reload(); scheduleThumbnails(); return }
+    cancelThumbnails()
+    generation = UUID().uuidString
+    // Keep the old image on screen until the new draft has rendered.
+    staleThumbnails.formUnion(pages)
+    if bookmarks { reload(invalidate: false) }
+    else { scheduleThumbnails() }
+  }
+  func cancelThumbnails() {
+    loads.values.forEach { $0.cancel() }
+    loads.removeAll()
+  }
+  @objc func scheduleThumbnails() {
+    guard !bookmarks, !updatePending else { return }
+    updatePending = true
+    DispatchQueue.main.async { [weak self] in
+      self?.updatePending = false
+      self?.loadVisibleThumbnails()
+    }
+  }
+  private func loadVisibleThumbnails() {
+    guard !bookmarks, let reader, !reader.restoring, window?.isVisible == true, !isHiddenOrHasHiddenAncestor,
+          let clip = enclosingScrollView?.contentView, let revision = reader.renderRevision else {
+      cancelThumbnails(); return
+    }
+    let rows = rows(in: convert(clip.bounds, from: clip).intersection(bounds))
+    let visible = rows.location == NSNotFound ? 0..<0 : rows.location..<NSMaxRange(rows)
+    for row in Array(loads.keys) where !visible.contains(row) { loads.removeValue(forKey: row)?.cancel() }
+    for row in visible where loads[row] == nil {
+      guard let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? ThumbnailCell else { continue }
+      let key = NSNumber(value: row)
+      if !staleThumbnails.contains(row), let image = thumbnails.object(forKey: key) {
+        if cell.paper.image !== image { cell.setImage(image) }
+        continue
+      }
+      let draft = reader.rustDraft, generation = self.generation, url = reader.url, cache = reader.store.renderCache
+      loads[row] = Task { [weak self, weak reader] in
+        guard !Task.isCancelled, let reader else { return }
+        let image: NSImage?
+        if reader.pdf.isEncrypted {
+          image = reader.pdf.page(at: row)?.thumbnail(of: NSSize(width: 320, height: 320), for: .cropBox)
+        } else {
+          let cg = await cache.thumbnail(url: url, revision: revision, page: row, draft: draft, generation: generation)
+          image = cg.map { NSImage(cgImage: $0, size: .zero) }
+        }
+        guard !Task.isCancelled, let self, generation == self.generation else { return }
+        self.loads[row] = nil
+        if let image {
+          self.thumbnails.setObject(image, forKey: key)
+          self.staleThumbnails.remove(row)
+          let currentCell = self.view(atColumn: 0, row: row, makeIfNecessary: false) as? ThumbnailCell
+          currentCell?.setImage(image)
+        }
+      }
+    }
   }
   @objc func disclose(_ sender: NSButton) {
     let index = row(for: sender)
@@ -220,10 +284,10 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
     guard !pageSelection, let r = reader, selectedRow >= 0 else { return }
     if bookmarks {
       if selectedRow < nodes.count, let dest = destination(nodes[selectedRow].node) {
-        r.canvas.go(to: dest)
+        r.visit { r.canvas.go(to: dest) }
       }
     } else if let page = r.pdf.page(at: selectedRow), r.canvas.currentPage !== page {
-      r.canvas.go(to: page)
+      r.visit { r.canvas.go(to: page) }
     }
   }
   func tableView(_ table: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
@@ -264,7 +328,7 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
           if dest == d.index || dest == d.index + 1 { return true }
           let index = dest > d.index ? dest - 1 : dest
           try r.applyCore([["kind": "movePage", "page": d.index, "at": index]])
-          if let page = r.pdf.page(at: index) { r.canvas.go(to: page) }
+          if let page = r.pdf.page(at: index) { r.visit { r.canvas.go(to: page) } }
         } else {
           try r.applyCore([
             [
@@ -272,7 +336,7 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
               "data": try source.currentBytes().base64EncodedString(),
             ]
           ])
-          if let page = r.pdf.page(at: dest) { r.canvas.go(to: page) }
+          if let page = r.pdf.page(at: dest) { r.visit { r.canvas.go(to: page) } }
         }
         return true
       } catch {
@@ -317,7 +381,7 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
       if files.isEmpty, let image = NSImage(pasteboard: pb) { try appendImage(image) }
       guard !edits.isEmpty else { return false }
       try r.applyCore(edits)
-      if let page = r.pdf.page(at: dest) { r.canvas.go(to: page) }
+      if let page = r.pdf.page(at: dest) { r.visit { r.canvas.go(to: page) } }
       return true
     } catch {
       alert(error)
