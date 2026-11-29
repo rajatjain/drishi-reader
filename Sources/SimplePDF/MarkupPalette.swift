@@ -124,10 +124,8 @@ private final class MarkHoverView: NSView {
       down = nil
       return event
     }
-    let controls = reader.readingPane.controls
     if event.type == .keyDown, reader.readingPane.pageField.currentEditor() != nil { return event }
-    if event.type != .keyDown, !controls.isHidden,
-      controls.bounds.contains(controls.convert(event.locationInWindow, from: nil)) {
+    if event.type != .keyDown, reader.readingPane.containsControl(at: event.locationInWindow) {
       down = nil
       dismiss()
       return event
@@ -159,17 +157,17 @@ private final class MarkHoverView: NSView {
   }
   func updatePointer(for event: NSEvent) {
     let location = event.locationInWindow
-    let controls = reader.readingPane.controls
     if let surface, surface.visibleRect.contains(surface.convert(location, from: nil)) {
       NSCursor.arrow.set()
       return
     }
     let point = canvas.convert(location, from: nil)
-    let overReadingControls = !controls.isHidden && controls.bounds.contains(controls.convert(location, from: nil))
+    let overReadingControls = reader.readingPane.containsControl(at: location)
     let mark = overReadingControls ? nil : mark(at: point)
     let wasOverMarkup = hover.superview != nil
     drawHover(mark)
-    if mark != nil { NSCursor.pointingHand.set() }
+    if overReadingControls { NSCursor.arrow.set() }
+    else if mark != nil { NSCursor.pointingHand.set() }
     else if wasOverMarkup && !overReadingControls && canvas.visibleRect.contains(point) {
       canvas.setCursorFor(canvas.areaOfInterest(for: point))
     }

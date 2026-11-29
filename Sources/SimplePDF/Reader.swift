@@ -100,7 +100,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     switcher.target = self
     switcher.action = #selector(toggleMode)
     switcher.selectedSegment = sidebar.bookmarks ? 1 : 0
-    let side = sidebar.pane(switcher: switcher)
+    let side = sidebar.pane(switcher: switcher, toggle: sidebarButton(show: false))
     split.isVertical = true
     split.dividerStyle = .thin
     split.addArrangedSubview(side)
@@ -110,6 +110,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     w.makeFirstResponder(canvas)
     split.setPosition(sessionTab?.sidebarWidth ?? 228, ofDividerAt: 0)
     side.isHidden = sessionTab?.sidebarHidden == true
+    readingPane.showSidebarControl.isHidden = !side.isHidden
     split.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
     let bar = NSToolbar(identifier: openingEntry.driveID == nil ? "LocalReader" : "DriveReader")
     bar.delegate = self
@@ -293,6 +294,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
   func applyAppearance() {
     let regular = defaults.string(forKey: "material") == "Regular"
     readingPane.controls.applyAppearance()
+    sidebar.headerSurface?.applyAppearance()
+    readingPane.showSidebarControl.applyAppearance()
     markupPalette.surface?.applyAppearance()
     window?.toolbarStyle = regular ? .expanded : .unified
     for item in window?.toolbar?.items ?? [] {
@@ -306,8 +309,13 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     let filter = CIFilter(name: "CIColorInvert")
     let filters: [CIFilter] = dark ? [filter].compactMap { $0 } : []
     canvas.documentView?.contentFilters = filters
-    sidebar.darkPages = dark
-    sidebar.reloadData()
+    if sidebar.darkPages != dark {
+      sidebar.darkPages = dark
+      if !sidebar.bookmarks {
+        sidebar.reloadData()
+        if let page = canvas.currentPage { sidebar.selectPage(pdf.index(for: page)) }
+      }
+    }
     canvas.backgroundColor = dark ? .black : .windowBackgroundColor
   }
   func perform(_ edits: [[String: Any]]) {
@@ -469,10 +477,25 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     sidebar.showBookmarks(switcher.selectedSegment == 1)
     pageChanged()
   }
+  func sidebarButton(show: Bool) -> NSButton {
+    let label = show ? "Show Sidebar" : "Hide Sidebar"
+    let button = NSButton()
+    button.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: label)
+    button.imagePosition = .imageOnly
+    button.toolTip = label
+    button.setAccessibilityLabel(label)
+    ReaderToolbarSurface.style(button)
+    button.target = self
+    button.action = #selector(toggleSidebar)
+    return button
+  }
   @objc func toggleSidebar() {
     let v = split.arrangedSubviews[0]
     v.isHidden.toggle()
+    readingPane.showSidebarControl.isHidden = !v.isHidden
     split.adjustSubviews()
+    if v.isHidden { window?.makeFirstResponder(canvas) }
+    sidebar.scheduleThumbnails()
   }
   struct ReadingStop: Equatable {
     let page: Int
@@ -717,7 +740,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     }
   }
   private var readerToolbarItems: [NSToolbarItem.Identifier] {
-    var items: [NSToolbarItem.Identifier] = [.init("sidebar"), .flexibleSpace]
+    var items: [NSToolbarItem.Identifier] = [.flexibleSpace]
     if openingEntry.driveID != nil { items.append(.init("status")) }
     return items
   }
@@ -748,10 +771,6 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
       cloudLabel.font = .preferredFont(forTextStyle: .caption1)
       return t
     }
-    guard id.rawValue == "sidebar" else { return nil }
-    t.label = "Sidebar"
-    t.action = #selector(toggleSidebar)
-    t.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Sidebar")
-    return t
+    return nil
   }
 }

@@ -8,13 +8,15 @@ class ReaderToolbarSurface: NSView {
 
   let content: NSView
   private let inset: CGFloat
+  private let fillsWidth: Bool
   private var background: NSView?
   private var glassEnabled: Bool?
   private var measuredSize = NSSize.zero
 
-  init(content: NSView, inset: CGFloat = 4) {
+  init(content: NSView, inset: CGFloat = 4, fillsWidth: Bool = false) {
     self.content = content
     self.inset = inset
+    self.fillsWidth = fillsWidth
     super.init(frame: .zero)
     applyAppearance()
     measure()
@@ -43,12 +45,24 @@ class ReaderToolbarSurface: NSView {
     surface.frame = bounds
     surface.autoresizingMask = [.width, .height]
     addSubview(surface)
-    container.addSubview(content)
+    // Keep native search and segmented controls above the glass. Compositing
+    // their own vibrant bezels inside glass reduces their contrast in dark mode.
     content.translatesAutoresizingMaskIntoConstraints = false
-    NSLayoutConstraint.activate([
-      content.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-      content.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-    ])
+    if fillsWidth {
+      addSubview(content, positioned: .above, relativeTo: surface)
+      NSLayoutConstraint.activate([
+        content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+        content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
+        content.topAnchor.constraint(equalTo: topAnchor, constant: inset),
+        content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -inset),
+      ])
+    } else {
+      container.addSubview(content)
+      NSLayoutConstraint.activate([
+        content.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+        content.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+      ])
+    }
     needsDisplay = true
   }
 
@@ -63,8 +77,9 @@ class ReaderToolbarSurface: NSView {
     path.stroke()
   }
 
-  override var intrinsicContentSize: NSSize { measuredSize }
+  override var intrinsicContentSize: NSSize { fillsWidth ? super.intrinsicContentSize : measuredSize }
   func measure() {
+    guard !fillsWidth else { return }
     let fit = content.fittingSize
     let size = NSSize(width: ceil(fit.width + inset * 2), height: ceil(fit.height + inset * 2))
     if size != measuredSize {

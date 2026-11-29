@@ -13,6 +13,18 @@ final class ThumbnailRow: NSTableRowView {
 }
 
 final class BookmarkRow: NSTableRowView {
+  var guideX: CGFloat?
+  var startsGroup = false
+  override func drawBackground(in dirtyRect: NSRect) {
+    super.drawBackground(in: dirtyRect)
+    NSColor.separatorColor.setFill()
+    if let guideX { NSRect(x: guideX, y: 0, width: 1, height: bounds.height).fill() }
+    if startsGroup {
+      NSRect(x: 10, y: isFlipped ? bounds.minY : bounds.maxY - 1,
+             width: max(0, bounds.width - 20), height: 1).fill()
+    }
+  }
+
   override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
   override func drawSelection(in dirtyRect: NSRect) {
     NSColor.controlAccentColor.withAlphaComponent(0.17).setFill()
@@ -65,10 +77,8 @@ final class ThumbnailCell: NSView {
 }
 
 extension Sidebar {
-  func pane(switcher: NSSegmentedControl) -> NSView {
-    let pane = NSVisualEffectView()
-    pane.material = .sidebar
-    pane.blendingMode = .withinWindow
+  func pane(switcher: NSSegmentedControl, toggle: NSButton) -> NSView {
+    let pane = NSView()
     let scroll = NSScrollView()
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
@@ -91,33 +101,41 @@ extension Sidebar {
     addButton.isBordered = false
 
     switcher.segmentDistribution = .fillEqually
-    let header = NSStackView(views: [switcher, searchField, emptyMessage])
+    let modes = NSStackView(views: [toggle, switcher])
+    modes.spacing = 4
+    switcher.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    let header = NSStackView(views: [modes, searchField])
     header.orientation = .vertical
     header.alignment = .centerX
-    header.spacing = 8
+    header.spacing = 5
+    let surface = ReaderToolbarSurface(content: header, inset: 5, fillsWidth: true)
+    headerSurface = surface
     searchField.isHidden = !bookmarks
     emptyMessage.isHidden = true
     addButton.isHidden = !bookmarks
-    let footer = NSStackView(views: [addButton])
+    let footer = NSStackView()
+    footer.addView(addButton, in: .leading)
     footer.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 0)
-    let column = NSStackView(views: [header, scroll, footer])
+    let column = NSStackView(views: [surface, emptyMessage, scroll, footer])
     column.orientation = .vertical
-    column.alignment = .leading
+    column.alignment = .centerX
     column.spacing = 0
     column.translatesAutoresizingMaskIntoConstraints = false
     pane.addSubview(column)
     NSLayoutConstraint.activate([
       pane.widthAnchor.constraint(greaterThanOrEqualToConstant: 170),
-      column.topAnchor.constraint(equalTo: pane.safeAreaLayoutGuide.topAnchor, constant: 9),
+      column.topAnchor.constraint(equalTo: pane.safeAreaLayoutGuide.topAnchor, constant: 6),
       column.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
       column.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
       column.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
-      header.widthAnchor.constraint(equalTo: column.widthAnchor),
-      searchField.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -20),
+      surface.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -12),
+      modes.widthAnchor.constraint(equalTo: header.widthAnchor),
+      searchField.widthAnchor.constraint(equalTo: header.widthAnchor),
       scroll.widthAnchor.constraint(equalTo: column.widthAnchor),
+      footer.widthAnchor.constraint(equalTo: column.widthAnchor),
       addButton.heightAnchor.constraint(equalToConstant: 33),
     ])
-    header.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 9, right: 10)
+    column.setCustomSpacing(6, after: surface)
     return pane
   }
 }

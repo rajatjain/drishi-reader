@@ -8,6 +8,7 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
   private(set) var bookmarks = false
   var nodes: [(node: PDFOutline, depth: Int)] = []
   var collapsed = Set<ObjectIdentifier>()
+  weak var headerSurface: ReaderToolbarSurface?
   let searchField = NSSearchField()
   let emptyMessage = NSTextField(labelWithString: "")
   let addButton = NSButton(title: "Add Bookmark…", target: nil, action: nil)
@@ -147,7 +148,13 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
     bookmarks ? nodes.count : reader?.pdf.pageCount ?? 0
   }
   func tableView(_ table: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-    bookmarks ? BookmarkRow() : ThumbnailRow()
+    guard bookmarks, nodes.indices.contains(row) else { return ThumbnailRow() }
+    let view = BookmarkRow()
+    let item = nodes[row]
+    if item.depth > 0 { view.guideX = indent(item.depth) - 2 }
+    view.startsGroup = row > 0 && item.depth == 0 &&
+      (item.node.numberOfChildren > 0 || nodes[row - 1].depth > 0)
+    return view
   }
 
   private func indent(_ depth: Int) -> CGFloat { CGFloat(6 + min(depth, 5) * 10) }

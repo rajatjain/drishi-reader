@@ -365,3 +365,71 @@ func photoPage(_ image: NSImage, size: CGSize) throws -> PDFPage {
   #expect(open.popup != nil && sticky.popup != nil)
   #expect(!Canvas.hideEmptyMarkupPopups(on: page))
 }
+
+@Test @MainActor func sidebarToggleStaysInPlaceAndPreservesBookmarks() throws {
+  _ = NSApplication.shared
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = Store(directory: directory)
+  let url = directory.appendingPathComponent("Outline.pdf")
+  let doc = try document([.white])
+  let page = try #require(doc.page(at: 0))
+  let root = PDFOutline()
+  doc.outlineRoot = root
+  for index in 0..<48 {
+    let item = PDFOutline()
+    item.label = "Chapter \(index + 1)"
+    item.destination = PDFDestination(page: page, at: .zero)
+    root.insertChild(item, at: index)
+    let child = PDFOutline()
+    child.label = "Section \(index + 1)"
+    child.destination = item.destination
+    item.insertChild(child, at: 0)
+  }
+  try #require(doc.write(to: url))
+  let tab = ReadingSession.Tab(path: url.path, bookmarks: true, sidebarHidden: true, sidebarWidth: 256)
+  let reader = try Reader(url: url, store: store, sessionTab: tab)
+  defer { reader.close() }
+  let window = try #require(reader.window)
+  reader.showWindow(nil)
+  reader.finishOpening(tab, position: nil)
+  let side = reader.split.arrangedSubviews[0]
+  let show = try #require(reader.readingPane.showSidebarControl.content as? NSButton)
+  let header = try #require(reader.sidebar.headerSurface)
+  let stack = try #require(header.content as? NSStackView)
+  let modes = try #require(stack.arrangedSubviews.first as? NSStackView)
+  let hide = try #require(modes.arrangedSubviews.first as? NSButton)
+  func center(_ button: NSButton) -> CGPoint {
+    window.contentView?.layoutSubtreeIfNeeded()
+    return button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+  }
+  #expect(side.isHidden && !show.isHiddenOrHasHiddenAncestor)
+  #expect(show.toolTip == "Show Sidebar" && hide.toolTip == "Hide Sidebar")
+  #expect(window.toolbar?.items.contains { $0.itemIdentifier.rawValue == "sidebar" } == false)
+  show.performClick(nil)
+  #expect(!side.isHidden && !hide.isHiddenOrHasHiddenAncestor)
+  let clip = try #require(reader.sidebar.enclosingScrollView?.contentView)
+  reader.sidebar.searchField.stringValue = "Chapter"
+  reader.sidebar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+  reader.sidebar.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+  reader.sidebar.scrollRowToVisible(40)
+  let scroll = clip.bounds.origin
+  let selected = try #require(reader.sidebar.node)
+  reader.applyAppearance()
+  #expect(reader.sidebar.node === selected)
+  let anchor = center(hide)
+  hide.performClick(nil)
+  let hiddenAnchor = center(show)
+  #expect(abs(anchor.x - hiddenAnchor.x) <= 2 && abs(anchor.y - hiddenAnchor.y) <= 2)
+  show.performClick(nil)
+  window.contentView?.layoutSubtreeIfNeeded()
+  #expect(reader.sidebar.searchField.stringValue == "Chapter")
+  #expect(reader.sidebar.node === selected)
+  #expect(clip.bounds.origin == scroll)
+  reader.switcher.selectedSegment = 0
+  reader.toggleMode()
+  #expect(reader.sidebar.searchField.isHidden)
+  #expect(!hide.isHiddenOrHasHiddenAncestor)
+  hide.performClick(nil)
+  #expect(!show.isHiddenOrHasHiddenAncestor)
+}
