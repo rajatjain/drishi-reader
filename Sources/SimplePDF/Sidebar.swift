@@ -218,12 +218,15 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
   }
   func documentChanged(on pages: IndexSet?) {
     guard let pages else { reload(); scheduleThumbnails(); return }
+    annotationsChanged(on: pages)
+    if bookmarks { reload(invalidate: false) }
+  }
+  func annotationsChanged(on pages: IndexSet) {
     cancelThumbnails()
     generation = UUID().uuidString
     // Keep the old image on screen until the new draft has rendered.
     staleThumbnails.formUnion(pages)
-    if bookmarks { reload(invalidate: false) }
-    else { scheduleThumbnails() }
+    scheduleThumbnails()
   }
   func cancelThumbnails() {
     loads.values.forEach { $0.cancel() }

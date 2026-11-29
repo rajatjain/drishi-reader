@@ -112,6 +112,15 @@ final class Canvas: PDFView {
     document = pdf
   }
 
+  func didEditAnnotations(on page: PDFPage, in bounds: CGRect) {
+    if !adjustedPages.contains(where: { $0 === page }) { adjustedPages.append(page) }
+    annotationsChanged(on: page)
+    if let documentView {
+      let rect = convert(bounds, from: page).insetBy(dx: -2, dy: -2)
+      documentView.setNeedsDisplay(documentView.convert(rect, from: self))
+    }
+  }
+
   // Inspect only the page dictionary so unannotated pages need no PDFKit objects.
   nonisolated private static func hasPopupReference(_ page: CGPDFPage?) -> Bool {
     var array: CGPDFArrayRef?

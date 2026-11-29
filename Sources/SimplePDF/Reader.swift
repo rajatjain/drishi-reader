@@ -338,10 +338,25 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     }
     var bytes = base
     bytes.append(try CoreRevision.tail(base: base, edits: prepared))
-    guard let document = PDFDocument(data: bytes), document.pageCount > 0 else {
-      throw Failure("The edited PDF could not be reopened.")
+    if let damaged = try updateLiveMarkup(edits, revision: bytes) {
+      rustDraft = bytes
+      markupPalette.dismiss()
+      for (page, area) in damaged { canvas.didEditAnnotations(on: page, in: area) }
+      sidebar.annotationsChanged(on: IndexSet(damaged.keys.map(pdf.index(for:))))
+    } else {
+      guard let document = PDFDocument(data: bytes), document.pageCount > 0 else {
+        throw Failure("The edited PDF could not be reopened.")
+      }
+      rustDraft = bytes
+      replaceAfterEdit(document, edits: edits)
     }
-    let wasOnlyMarks = onlyNewMarks
+    rustBaseLength = prefix
+    dirty = true
+    onlyNewMarks = onlyNewMarks && !markIDs.isEmpty
+    newMarks += markIDs
+  }
+
+  private func replaceAfterEdit(_ document: PDFDocument, edits: [[String: Any]]) {
     let destination = canvas.currentDestination
     let number = destination?.page.map { pdf.index(for: $0) }
     var changedPages: IndexSet? = IndexSet()
@@ -351,18 +366,13 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
             let page = edit["page"] as? Int else { changedPages = nil; break }
       changedPages?.insert(page)
     }
-    rustDraft = bytes
-    rustBaseLength = prefix
     replace(document, changedPages: changedPages)
     if let number, let page = document.page(at: min(number, document.pageCount - 1)),
       let destination
     {
       canvas.go(to: PDFDestination(page: page, at: destination.point))
     }
-    dirty = true
     pageChanged()
-    onlyNewMarks = wasOnlyMarks && !markIDs.isEmpty
-    newMarks += markIDs
   }
   @discardableResult func save() -> Bool {
     guard dirty else { return true }
