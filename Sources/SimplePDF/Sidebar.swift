@@ -9,6 +9,13 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
   var nodes: [(node: PDFOutline, depth: Int)] = []
   var collapsed = Set<ObjectIdentifier>()
   weak var headerSurface: ReaderToolbarSurface?
+  weak var footerSurface: ReaderToolbarSurface?
+  let pageLabel = NSTextField(labelWithString: "")
+  private var lastThumbnailPage: Int?
+  private struct Anchor {
+    let page: Int, offset: CGFloat, depth: Int, visibleRow: Int
+  }
+  private var anchors: [Anchor] = []
   let searchField = NSSearchField()
   let emptyMessage = NSTextField(labelWithString: "")
   let addButton = NSButton(title: "Add Bookmark…", target: nil, action: nil)
@@ -47,7 +54,8 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
     deselectAll(nil)
     bookmarks = show
     searchField.isHidden = !show
-    addButton.isHidden = !show
+    footerSurface?.isHidden = !show
+    lastThumbnailPage = nil
     reload(invalidate: false)
   }
   func reload(invalidate: Bool = true) {
@@ -62,15 +70,19 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
     let selected = bookmarks ? node : nil
     let filter = query
     nodes.removeAll(keepingCapacity: true)
-    func walk(_ parent: PDFOutline, _ depth: Int) {
+    anchors.removeAll(keepingCapacity: true)
+    func walk(_ parent: PDFOutline, _ depth: Int, hiddenBy ancestor: Int? = nil) {
       for i in 0..<parent.numberOfChildren {
         guard let child = parent.child(at: i) else { continue }
         let index = nodes.count
-        nodes.append((child, depth))
-        if !filter.isEmpty || !collapsed.contains(ObjectIdentifier(child)) {
-          walk(child, depth + 1)
+        if ancestor == nil { nodes.append((child, depth)) }
+        if filter.isEmpty, let dest = destination(child), let page = dest.page,
+           let pageIndex = reader?.pdf.index(for: page), pageIndex != NSNotFound {
+          anchors.append(Anchor(page: pageIndex, offset: Self.offset(dest.point, on: page),
+                                depth: depth, visibleRow: ancestor ?? index))
         }
-        // Keep a nonmatching parent only when it provides context for a matching descendant.
+        let hiddenBy = ancestor ?? (filter.isEmpty && collapsed.contains(ObjectIdentifier(child)) ? index : nil)
+        walk(child, depth + 1, hiddenBy: hiddenBy)
         if !filter.isEmpty, nodes.count == index + 1,
           !(child.label ?? "Untitled").localizedCaseInsensitiveContains(filter) {
           nodes.removeLast()
@@ -78,6 +90,7 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
       }
     }
     if bookmarks, let root = reader?.pdf.outlineRoot { walk(root, 0) }
+    anchors.sort { ($0.page, $0.offset, $0.depth) < ($1.page, $1.offset, $1.depth) }
     emptyMessage.stringValue = filter.isEmpty ? "No bookmarks yet" : "No matching bookmarks"
     emptyMessage.isHidden = !bookmarks || !nodes.isEmpty
     // Setting rowHeight can synchronously request cells. Publish the new count first.
@@ -89,60 +102,99 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
       } else { deselectAll(nil) }
     }
     pageSelection = false
+    if bookmarks, let reader, let page = reader.canvas.currentPage {
+      selectPage(reader.pdf.index(for: page))
+    }
   }
   func controlTextDidChange(_ notification: Notification) {
     guard bookmarks else { return }
     reload(invalidate: false)
-    if query.isEmpty, let pdf = reader?.pdf, let page = reader?.canvas.currentPage {
-      selectPage(pdf.index(for: page))
-    } else if !nodes.isEmpty { scrollRowToVisible(0) }
+    if !query.isEmpty && !nodes.isEmpty { scrollRowToVisible(0) }
   }
 
   private func destination(_ outline: PDFOutline) -> PDFDestination? {
     outline.destination ?? (outline.action as? PDFActionGoTo)?.destination
   }
 
+  // Distance down the displayed page, in PDF points. Unspecified destinations
+  // start at the top, including on rotated and cropped pages.
+  private static func offset(_ point: CGPoint, on page: PDFPage) -> CGFloat {
+    let box = page.bounds(for: .cropBox)
+    switch (page.rotation % 360 + 360) % 360 {
+    case 90: return point.x == kPDFDestinationUnspecifiedValue ? 0 : max(0, point.x - box.minX)
+    case 180: return point.y == kPDFDestinationUnspecifiedValue ? 0 : max(0, point.y - box.minY)
+    case 270: return point.x == kPDFDestinationUnspecifiedValue ? 0 : max(0, box.maxX - point.x)
+    default: return point.y == kPDFDestinationUnspecifiedValue ? 0 : max(0, box.maxY - point.y)
+    }
+  }
+
   func selectPage(_ i: Int) {
+    guard let reader, (0..<reader.pdf.pageCount).contains(i) else { return }
     if bookmarks {
-      guard query.isEmpty, let pdf = reader?.pdf else { return }
-      // Track the latest visible bookmark at or before the current page.
-      var nearest: Int?
-      var bestPage = -1
-      for (row, item) in nodes.enumerated() {
-        guard let page = destination(item.node)?.page else { continue }
-        let index = pdf.index(for: page)
-        if index <= i, index >= bestPage {
-          if index == bestPage && nearest == selectedRow { continue }
-          nearest = row
-          bestPage = index
+      pageLabel.stringValue = "Page " + String(i + 1) + " of " + String(reader.pdf.pageCount)
+      guard query.isEmpty, let page = reader.pdf.page(at: i) else { return }
+      let viewport = reader.canvas.visibleRect
+      let top = CGPoint(x: viewport.minX, y: reader.canvas.isFlipped ? viewport.minY : viewport.maxY)
+      let offset = Self.offset(reader.canvas.convert(top, to: page), on: page)
+      // Upper bound for the current reading position. Depth breaks same-position ties.
+      var low = 0, high = anchors.count
+      while low < high {
+        let mid = (low + high) / 2
+        let anchor = anchors[mid]
+        if anchor.page < i || (anchor.page == i && anchor.offset <= offset + 1) {
+          low = mid + 1
+        } else { high = mid }
+      }
+      var row = low > 0 ? anchors[low - 1].visibleRow : nil
+      // A bookmark on this page is useful even above its first heading.
+      if low < anchors.count, anchors[low].page == i, low == 0 || anchors[low - 1].page < i {
+        let firstOffset = anchors[low].offset
+        while low < anchors.count, anchors[low].page == i, anchors[low].offset == firstOffset {
+          row = anchors[low].visibleRow
+          low += 1
         }
       }
-      guard let nearest else {
-        deselectAll(nil)
-        return
-      }
+      guard row != (selectedRow >= 0 ? selectedRow : nil) else { return }
       pageSelection = true
-      if selectedRow != nearest {
-        selectRowIndexes(IndexSet(integer: nearest), byExtendingSelection: false)
-      }
-      reveal(nearest)
-      pageSelection = false
+      defer { pageSelection = false }
+      if let row {
+        selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        reveal(row)
+      } else { deselectAll(nil) }
       return
     }
-    guard i >= 0, i < numberOfRows else { return }
+    guard i < numberOfRows, let scroll = enclosingScrollView, scroll.contentSize.height > 0 else { return }
+    guard lastThumbnailPage != i || selectedRow != i else { return }
+    lastThumbnailPage = i
     pageSelection = true
     selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false)
-    reveal(i)
     pageSelection = false
+    let clip = scroll.contentView
+    let visible = unobscuredBounds(in: scroll)
+    let midpoint = rect(ofRow: i).midY
+    if midpoint < visible.minY + visible.height / 4 || midpoint > visible.maxY - visible.height / 4 {
+      var bounds = clip.bounds
+      bounds.origin.y += midpoint - visible.midY
+      clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+      scroll.reflectScrolledClipView(clip)
+    }
+  }
+  private func unobscuredBounds(in scroll: NSScrollView) -> NSRect {
+    var rect = convert(scroll.contentView.bounds, from: scroll.contentView)
+    rect.origin.y += scroll.contentInsets.top
+    rect.size.height = max(0, rect.height - scroll.contentInsets.top - scroll.contentInsets.bottom)
+    return rect
   }
   private func reveal(_ row: Int) {
     let rect = rect(ofRow: row)
-    let visible = visibleRect
-    if !rect.intersects(visible), let clip = enclosingScrollView?.contentView {
-      let origin = NSPoint(x: clip.bounds.minX, y: rect.midY - visible.height / 2)
-      clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
-      enclosingScrollView?.reflectScrolledClipView(clip)
-    } else { scrollRowToVisible(row) }
+    guard let scroll = enclosingScrollView else { return }
+    let visible = unobscuredBounds(in: scroll)
+    guard !visible.contains(rect) else { return }
+    let clip = scroll.contentView
+    var bounds = clip.bounds
+    bounds.origin.y += rect.midY - visible.midY
+    clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+    scroll.reflectScrolledClipView(clip)
   }
   func numberOfRows(in tableView: NSTableView) -> Int {
     bookmarks ? nodes.count : reader?.pdf.pageCount ?? 0

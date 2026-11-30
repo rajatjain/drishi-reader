@@ -79,20 +79,24 @@ extension Reader {
       guard let source = PDFDocument(data: revision), let revised = source.page(at: index) else {
         throw Failure("Could not display the updated annotations.")
       }
-      Canvas.hideEmptyMarkupPopups(on: revised)
-      let old = page.annotations
-      let new = revised.annotations
-      // Links, widgets and other independent objects belong to the live document.
-      func isMarkupRelated(_ a: PDFAnnotation) -> Bool {
-        a.isTextMarkup || a.type == "Popup" || a.type == "Text" || a.value(forAnnotationKey: Self.replyKey) != nil
-      }
-      var untouched = old.filter { !isMarkupRelated($0) }.makeIterator()
-      let ordered = new.map { a in isMarkupRelated(a) ? a : untouched.next() ?? a }
-      for a in old { page.removeAnnotation(a) }
-      for a in ordered { page.addAnnotation(a) }
+      restoreMarkup(on: page, from: revised)
       damage = page.bounds(for: canvas.displayBox)
     }
     return [page: damage]
+  }
+
+  func restoreMarkup(on page: PDFPage, from revised: PDFPage) {
+    Canvas.hideEmptyMarkupPopups(on: revised)
+    let old = page.annotations
+    let new = revised.annotations
+    // Links, widgets and other independent objects belong to the live document.
+    func isMarkupRelated(_ a: PDFAnnotation) -> Bool {
+      a.isTextMarkup || a.type == "Popup" || a.type == "Text" || a.value(forAnnotationKey: Self.replyKey) != nil
+    }
+    var untouched = old.filter { !isMarkupRelated($0) }.makeIterator()
+    let ordered = new.map { a in isMarkupRelated(a) ? a : untouched.next() ?? a }
+    for a in old { page.removeAnnotation(a) }
+    for a in ordered { page.addAnnotation(a) }
   }
 
   private static let replyKey = PDFAnnotationKey(rawValue: "/IRT")

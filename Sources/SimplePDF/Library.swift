@@ -48,6 +48,7 @@ struct LibraryView: View {
   @ObservedObject var page: LibraryPage
   @ObservedObject private var model = App.shared.model
   @ObservedObject var drive = Drive.shared
+  @AppStorage("material") private var material = "Follow macOS"
   @ViewState var search = ""
   @ViewState var selection: String?
   var rows: [FileRow] {
@@ -84,13 +85,13 @@ struct LibraryView: View {
   func matches(_ s: String) -> Bool { search.isEmpty || s.localizedCaseInsensitiveContains(search) }
   var body: some View {
     NavigationSplitView {
-      List(selection: $page.shelf) {
-        Section("Library") {
-          shelf(.recent)
-        }
-        Section("Locations") {
-          shelf(.local)
-          shelf(.drive)
+      Group {
+        if #available(macOS 26, *), material != "Regular" {
+          navigationList.scrollContentBackground(.hidden)
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14))
+            .padding(6)
+        } else {
+          navigationList
         }
       }.navigationSplitViewColumnWidth(min: 155, ideal: 180)
     } detail: {
@@ -123,6 +124,18 @@ struct LibraryView: View {
       search = ""
       page.window?.tab.title = s?.rawValue ?? Shelf.recent.rawValue
       if s == .drive { drive.loadFiles() }
+    }
+  }
+
+  private var navigationList: some View {
+    List(selection: $page.shelf) {
+      Section("Library") {
+        shelf(.recent)
+      }
+      Section("Locations") {
+        shelf(.local)
+        shelf(.drive)
+      }
     }
   }
 

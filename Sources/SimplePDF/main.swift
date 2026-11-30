@@ -318,6 +318,11 @@ import UniformTypeIdentifiers
     file.addItem(menuItem("Save a Copy…", #selector(Reader.saveCopy)))
     file.addItem(menuItem("Close", #selector(NSWindow.performClose(_:)), "w"))
     let edit = group("Edit")
+    edit.addItem(menuItem("Undo", NSSelectorFromString("undo:"), "z"))
+    let redo = menuItem("Redo", NSSelectorFromString("redo:"), "z")
+    redo.keyEquivalentModifierMask = [.command, .shift]
+    edit.addItem(redo)
+    edit.addItem(.separator())
     for (s, sel, k) in [
       ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"),
       ("Select All", "selectAll:", "a"),

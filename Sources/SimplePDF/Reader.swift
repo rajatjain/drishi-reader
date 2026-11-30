@@ -19,18 +19,36 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
   let split = NSSplitView()
   var rustDraft: Data?
   var rustBaseLength: Int?
-  private(set) var dirty = false {
-    didSet {
-      guard dirty != oldValue else { return }
-      let name = entry.name
-      window?.title = dirty ? "● Unsaved — " + name : name
-      window?.tab.title = dirty ? "● " + name : name
-      window?.isDocumentEdited = dirty
-      App.shared.model.revision += 1
+  let documentUndo: UndoManager = {
+    let manager = UndoManager()
+    manager.groupsByEvent = false
+    return manager
+  }()
+  var historyBase: Data?
+  var draftRevision: DraftRevision?
+  private(set) var dirty = false
+  private let documentTitle = NSTextField(labelWithString: "")
+  private static let dotAttributes: [NSAttributedString.Key: Any] = [
+    .foregroundColor: NSColor(srgbRed: 0.04, green: 0.37, blue: 0.98, alpha: 1),
+    .font: NSFont.systemFont(ofSize: 10), .baselineOffset: 1
+  ]
+  func updateDirty(_ edited: Bool) {
+    guard edited != dirty else { return }
+    dirty = edited
+    let name = window?.title ?? entry.name
+    let title = NSMutableAttributedString(string: "")
+    if edited {
+      title.append(NSAttributedString(string: "●", attributes: Self.dotAttributes))
+      title.append(NSAttributedString(string: " "))
     }
+    title.append(NSAttributedString(string: name))
+    window?.tab.attributedTitle = edited ? title : nil
+    documentTitle.attributedStringValue = title
+    documentTitle.setAccessibilityLabel(edited ? name + ", unsaved changes" : name)
+    documentTitle.toolTip = edited ? "Unsaved changes" : nil
+    window?.isDocumentEdited = edited
+    App.shared.model.revision += 1
   }
-  var onlyNewMarks = true
-  var newMarks: [String] = []
   let markupColors: MarkupColors
   lazy var markupPalette = MarkupPalette(self)
   var entry: Entry { store.entry(url) ?? openingEntry }
@@ -115,6 +133,10 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     let bar = NSToolbar(identifier: openingEntry.driveID == nil ? "LocalReader" : "DriveReader")
     bar.delegate = self
     bar.displayMode = .iconOnly
+    w.titleVisibility = .hidden
+    documentTitle.stringValue = record.name
+    documentTitle.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+    documentTitle.lineBreakMode = .byTruncatingTail
     w.toolbar = bar
     applyAppearance()
     NotificationCenter.default.addObserver(
@@ -170,7 +192,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
       captureDiskStamp()
     }
   }
-  func replace(_ doc: PDFDocument, changedPages: IndexSet? = nil) {
+  func replace(_ doc: PDFDocument, changedPages: IndexSet? = nil, external: Bool = true) {
+    if external { clearEditHistory() }
     if changedPages == nil { previousStops.removeAll(); nextStops.removeAll() }
     markupPalette.dismiss()
     let position = entry.position
@@ -271,8 +294,12 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     if !refreshControlsPending {
       refreshControlsPending = true
       DispatchQueue.main.async { [weak self] in
-        self?.refreshControlsPending = false
-        self?.readingPane.refresh()
+        guard let self else { return }
+        refreshControlsPending = false
+        readingPane.refresh()
+        if sidebar.bookmarks, let page = canvas.currentPage {
+          sidebar.selectPage(pdf.index(for: page))
+        }
       }
     }
     canvas.refreshHandle()
@@ -295,6 +322,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     let regular = defaults.string(forKey: "material") == "Regular"
     readingPane.controls.applyAppearance()
     sidebar.headerSurface?.applyAppearance()
+    sidebar.footerSurface?.applyAppearance()
     readingPane.showSidebarControl.applyAppearance()
     markupPalette.surface?.applyAppearance()
     window?.toolbarStyle = regular ? .expanded : .unified
@@ -303,7 +331,12 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     }
     let dark = window?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     let p = palettes[defaults.string(forKey: "palette") ?? "system"]
-    sidebar.backgroundColor = p.map { color($0.sidebar[dark ? 1 : 0]) } ?? .windowBackgroundColor
+    let sidebarColor = p.map { color($0.sidebar[dark ? 1 : 0]) }
+    if #available(macOS 26, *), !regular {
+      sidebar.backgroundColor = sidebarColor?.withAlphaComponent(0.32) ?? .clear
+    } else {
+      sidebar.backgroundColor = sidebarColor ?? .windowBackgroundColor
+    }
     switcher.selectedSegmentBezelColor = p.map { color($0.accent[dark ? 1 : 0]) }
     canvas.documentView?.wantsLayer = true
     let filter = CIFilter(name: "CIColorInvert")
@@ -331,10 +364,10 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     }
     return try Data(contentsOf: url)
   }
-  func applyCore(_ edits: [[String: Any]], markIDs: [String] = []) throws {
+  func applyCore(_ edits: [[String: Any]]) throws {
     guard !edits.isEmpty else { return }
     let base = try currentBytes()
-    let prefix = rustBaseLength ?? base.count
+    let previous = draftRevision
     let prepared: [[String: Any]] = try edits.map { op in
       guard op["kind"] as? String == "place", let text = op["text"] as? String,
         let rect = op["rect"] as? [CGFloat], rect.count == 4
@@ -345,36 +378,39 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
       return prepared
     }
     var bytes = base
-    bytes.append(try CoreRevision.tail(base: base, edits: prepared))
+    let tail = try CoreRevision.tail(base: base, edits: prepared)
+    bytes.append(tail)
+    var pages: IndexSet?
     if let damaged = try updateLiveMarkup(edits, revision: bytes) {
-      rustDraft = bytes
+      pages = IndexSet(damaged.keys.map(pdf.index(for:)))
       markupPalette.dismiss()
       for (page, area) in damaged { canvas.didEditAnnotations(on: page, in: area) }
-      sidebar.annotationsChanged(on: IndexSet(damaged.keys.map(pdf.index(for:))))
+      if let pages { sidebar.annotationsChanged(on: pages) }
     } else {
       guard let document = PDFDocument(data: bytes), document.pageCount > 0 else {
         throw Failure("The edited PDF could not be reopened.")
       }
-      rustDraft = bytes
       replaceAfterEdit(document, edits: edits)
     }
-    rustBaseLength = prefix
-    dirty = true
-    onlyNewMarks = onlyNewMarks && !markIDs.isEmpty
-    newMarks += markIDs
+    if previous == nil { historyBase = base }
+    var changes = previous?.changes ?? DraftChanges()
+    changes.record(edits)
+    let next = changes.isEmpty ? nil : DraftRevision(parent: previous, tail: tail, changes: changes)
+    setDraft(next, bytes: bytes)
+    registerEdit(from: previous, to: next, pages: pages)
   }
 
-  private func replaceAfterEdit(_ document: PDFDocument, edits: [[String: Any]]) {
+  func replaceAfterEdit(_ document: PDFDocument, edits: [[String: Any]]) {
     let destination = canvas.currentDestination
     let number = destination?.page.map { pdf.index(for: $0) }
-    var changedPages: IndexSet? = IndexSet()
+    var changedPages: IndexSet? = edits.isEmpty ? nil : IndexSet()
     for edit in edits {
       if edit["kind"] as? String == "bookmark" { continue }
       guard let kind = edit["kind"] as? String, ["mark", "editMarkup", "place", "resize", "remove"].contains(kind),
             let page = edit["page"] as? Int else { changedPages = nil; break }
       changedPages?.insert(page)
     }
-    replace(document, changedPages: changedPages)
+    replace(document, changedPages: changedPages, external: false)
     if let number, let page = document.page(at: min(number, document.pageCount - 1)),
       let destination
     {
@@ -400,14 +436,14 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
               "The file changed on disk. Use File → Save a Copy to preserve your edits before reopening it."
             )
           }
-          if entry.driveID != nil, onlyNewMarks, !newMarks.isEmpty {
+          if entry.driveID != nil, let changes = draftRevision?.changes, changes.onlyMarkAdditions, !changes.addedMarks.isEmpty {
             let old = try Data(contentsOf: target)
             let oldHash = checksum(old)
             let prior = MarkJournal.read(url)
             let extend = prior?.saved == oldHash
             let journal = MarkJournal(
               base: extend ? prior!.base : oldHash, saved: checksum(data),
-              ids: (extend ? prior!.ids : []) + newMarks)
+              ids: (extend ? prior!.ids : []) + changes.addedMarks.sorted())
             try JSONEncoder().encode(journal).write(to: MarkJournal.url(url), options: .atomic)
           }
           try CoreRevision.commit(data, baseLength: prefix, to: target)
@@ -415,11 +451,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
       }
       if let e = writeError ?? coordError { throw e }
       captureDiskStamp()
-      newMarks = []
-      onlyNewMarks = true
-      rustDraft = nil
-      rustBaseLength = nil
-      dirty = false
+      setDraft(nil, bytes: data)
+      clearEditHistory()
       sidebar.cancelThumbnails()
       sidebar.scheduleThumbnails()
       remember()
@@ -548,6 +581,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
 
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
+    case #selector(undoDocument(_:)): return documentUndo.canUndo
+    case #selector(redoDocument(_:)): return documentUndo.canRedo
     case #selector(historyBack): return canGoBack
     case #selector(historyForward): return canGoForward
     default: return true
@@ -649,12 +684,10 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     let components = rgb(markupColors.color(for: type))
     let lines = selection.selectionsByLine()
     var edits: [[String: Any]] = []
-    var ids: [String] = []
     for page in selection.pages where page.document === pdf {
       let rects = lines.filter { $0.pages.contains(page) }.map { $0.bounds(for: page) }.filter { !$0.isEmpty }
       guard !rects.isEmpty else { continue }
       let id = UUID().uuidString
-      ids.append(id)
       let quads = rects.flatMap { r -> [CGFloat] in
         [r.minX,r.maxY,r.maxX,r.maxY,r.minX,r.minY,r.maxX,r.minY]
       }
@@ -663,7 +696,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     }
     guard !edits.isEmpty else { return }
     do {
-      try applyCore(edits, markIDs: ids)
+      try applyCore(edits)
       canvas.clearSelection()
     } catch { alert(error) }
   }
@@ -740,7 +773,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     }
   }
   private var readerToolbarItems: [NSToolbarItem.Identifier] {
-    var items: [NSToolbarItem.Identifier] = [.flexibleSpace]
+    var items: [NSToolbarItem.Identifier] = [.init("documentTitle"), .flexibleSpace]
     if openingEntry.driveID != nil { items.append(.init("status")) }
     return items
   }
@@ -756,6 +789,12 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
   ) -> NSToolbarItem? {
     let t = NSToolbarItem(itemIdentifier: id)
     t.target = self
+    if id.rawValue == "documentTitle" {
+      t.view = documentTitle
+      t.label = "Document title"
+      t.visibilityPriority = .high
+      return t
+    }
     if id.rawValue == "restart" {
       let chip = NSHostingView(rootView: UpdateChip())
       chip.frame.size = chip.fittingSize

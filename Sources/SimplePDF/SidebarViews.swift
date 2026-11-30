@@ -28,7 +28,11 @@ final class BookmarkRow: NSTableRowView {
   override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
   override func drawSelection(in dirtyRect: NSRect) {
     NSColor.controlAccentColor.withAlphaComponent(0.17).setFill()
-    NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 5, yRadius: 5).fill()
+    let rect = bounds.insetBy(dx: 4, dy: 1)
+    NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
+    NSColor.controlAccentColor.setFill()
+    let edge = NSRect(x: rect.minX, y: rect.minY + 4, width: 2, height: max(0, rect.height - 8))
+    NSBezierPath(roundedRect: edge, xRadius: 1, yRadius: 1).fill()
   }
 }
 
@@ -76,10 +80,30 @@ final class ThumbnailCell: NSView {
   }
 }
 
+private final class SidebarPane: NSVisualEffectView {
+  let scroll = NSScrollView()
+  weak var header: NSView?
+  weak var footer: NSView?
+
+  override func layout() {
+    super.layout()
+    guard let header else { return }
+    let top = max(0, scroll.frame.maxY - header.frame.minY + 5)
+    let bottom = footer.flatMap { $0.isHidden ? nil : $0.frame.maxY - scroll.frame.minY + 5 } ?? 0
+    let old = scroll.contentInsets
+    if old.top != top || old.bottom != bottom {
+      scroll.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+    }
+  }
+}
+
 extension Sidebar {
   func pane(switcher: NSSegmentedControl, toggle: NSButton) -> NSView {
-    let pane = NSView()
-    let scroll = NSScrollView()
+    let pane = SidebarPane()
+    pane.material = .sidebar
+    pane.blendingMode = .behindWindow
+    let scroll = pane.scroll
+    scroll.automaticallyAdjustsContentInsets = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.drawsBackground = false
@@ -112,30 +136,41 @@ extension Sidebar {
     headerSurface = surface
     searchField.isHidden = !bookmarks
     emptyMessage.isHidden = true
-    addButton.isHidden = !bookmarks
-    let footer = NSStackView()
-    footer.addView(addButton, in: .leading)
-    footer.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 0)
-    let column = NSStackView(views: [surface, emptyMessage, scroll, footer])
-    column.orientation = .vertical
-    column.alignment = .centerX
-    column.spacing = 0
-    column.translatesAutoresizingMaskIntoConstraints = false
-    pane.addSubview(column)
+    pageLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    pageLabel.textColor = .secondaryLabelColor
+    pageLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+    addButton.controlSize = .small
+    addButton.font = .systemFont(ofSize: 11)
+    addButton.lineBreakMode = .byTruncatingTail
+    addButton.toolTip = "Add Bookmark…"
+    let actions = NSStackView(views: [addButton, NSView(), pageLabel])
+    actions.spacing = 3
+    let footer = ReaderToolbarSurface(content: actions, inset: 6, fillsWidth: true)
+    footer.isHidden = !bookmarks
+    footerSurface = footer
+    pane.header = surface
+    pane.footer = footer
+    for view in [scroll, emptyMessage, surface, footer] {
+      view.translatesAutoresizingMaskIntoConstraints = false
+      pane.addSubview(view)
+    }
     NSLayoutConstraint.activate([
       pane.widthAnchor.constraint(greaterThanOrEqualToConstant: 170),
-      column.topAnchor.constraint(equalTo: pane.safeAreaLayoutGuide.topAnchor, constant: 6),
-      column.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
-      column.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-      column.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
-      surface.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -12),
+      scroll.topAnchor.constraint(equalTo: pane.safeAreaLayoutGuide.topAnchor),
+      scroll.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
+      scroll.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
+      scroll.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
+      surface.topAnchor.constraint(equalTo: pane.safeAreaLayoutGuide.topAnchor, constant: 6),
+      surface.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 6),
+      surface.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -6),
       modes.widthAnchor.constraint(equalTo: header.widthAnchor),
       searchField.widthAnchor.constraint(equalTo: header.widthAnchor),
-      scroll.widthAnchor.constraint(equalTo: column.widthAnchor),
-      footer.widthAnchor.constraint(equalTo: column.widthAnchor),
-      addButton.heightAnchor.constraint(equalToConstant: 33),
+      emptyMessage.centerXAnchor.constraint(equalTo: pane.centerXAnchor),
+      emptyMessage.centerYAnchor.constraint(equalTo: pane.centerYAnchor),
+      footer.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
+      footer.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
+      footer.bottomAnchor.constraint(equalTo: pane.bottomAnchor, constant: -6)
     ])
-    column.setCustomSpacing(6, after: surface)
     return pane
   }
 }
