@@ -1,8 +1,9 @@
 import AppKit
 import Foundation
+import ImageIO
 
 let args = CommandLine.arguments
-guard let source = NSImage(contentsOfFile: args[1]) else {
+guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, nil) else {
   fatalError("Cannot open the icon artwork")
 }
 let destination = URL(fileURLWithPath: args[2])
@@ -17,14 +18,13 @@ var contents = Data()
 for (i, size) in [16, 32, 128, 256, 512].enumerated() {
   for scale in [1, 2] {
     let pixels = size * scale
-    let rep = NSBitmapImageRep(
-      bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
-      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-      bytesPerRow: 0, bitsPerPixel: 0)!
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    source.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
-    NSGraphicsContext.restoreGraphicsState()
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceThumbnailMaxPixelSize: pixels
+    ]
+    guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    else { fatalError("Cannot render icon at \(pixels) pixels") }
+    let rep = NSBitmapImageRep(cgImage: thumbnail)
     contents.append(chunk(codes[i][scale - 1], rep.representation(using: .png, properties: [:])!))
   }
 }

@@ -40,10 +40,8 @@ import UniformTypeIdentifiers
     default: NSApp.appearance = nil
     }
     readers.forEach { $0.applyAppearance() }
-    let supportsGlass: Bool
-    if #available(macOS 26, *) { supportsGlass = true } else { supportsGlass = false }
-    let name = DockArtwork.name(matchPalette: defaults.bool(forKey: "matchDockPalette"), palette: defaults.string(forKey: "palette") ?? "system", material: defaults.string(forKey: "material") ?? "Follow macOS", supportsGlass: supportsGlass)
-    if name != iconName, let image = DockArtwork.image(name) {
+    let name = defaults.bool(forKey: "matchDockPalette") ? defaults.string(forKey: "palette") ?? "system" : "system"
+    if name != iconName, let image = DockArtwork.image(palette: name) {
       NSApp.applicationIconImage = image
       iconName = name
     }

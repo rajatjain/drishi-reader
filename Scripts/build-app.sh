@@ -14,7 +14,7 @@ cp Info.plist "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :SimplePDFBuildID string $(uuidgen)" "$app/Contents/Info.plist"
 cp "$bin/SimplePDF" "$app/Contents/MacOS/"
 ditto "$bin/SimplePDF_SimplePDF.bundle" "$app/Contents/Resources/SimplePDF_SimplePDF.bundle"
-swift Scripts/make-icon.swift Sources/SimplePDF/Resources/OpenSpread/burgundy.png "$app/Contents/Resources/SimplePDF.icns"
+swift Scripts/make-icon.swift Sources/SimplePDF/Resources/CobaltSpread.png "$app/Contents/Resources/SimplePDF.icns"
 if [ -n "${GOOGLE_DESKTOP_CONFIG:-}" ]; then
     cp "$GOOGLE_DESKTOP_CONFIG" "$app/Contents/Resources/google-desktop.json"
 elif [ -f dist/SimplePDF.app/Contents/Resources/google-desktop.json ]; then

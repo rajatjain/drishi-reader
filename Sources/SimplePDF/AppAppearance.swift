@@ -1,14 +1,35 @@
 import AppKit
+import CoreImage
 import SwiftUI
 
 enum DockArtwork {
-  static func name(matchPalette: Bool, palette: String, material: String, supportsGlass: Bool) -> String {
-    guard matchPalette, ["blue", "ink", "eucalyptus", "apricot"].contains(palette) else { return "burgundy" }
-    return palette + (supportsGlass && material != "Regular" ? "-glass" : "-regular")
-  }
-  static func image(_ name: String) -> NSImage? {
-    Bundle.module.url(forResource: name, withExtension: "png", subdirectory: "Resources/OpenSpread")
-      .flatMap(NSImage.init(contentsOf:))
+  static let original = Bundle.module.url(forResource: "CobaltSpread", withExtension: "png", subdirectory: "Resources")
+    .flatMap(NSImage.init(contentsOf:))
+
+  // Interpolate between the red and blue channels of the cobalt artwork.
+  // Neutral pixels (paper, reflections and shadows) retain their brightness.
+  static func image(palette: String) -> NSImage? {
+    let tint: (CGFloat, CGFloat, CGFloat)
+    switch palette {
+    case "ink": tint = (0.21, 0.23, 0.27)
+    case "eucalyptus": tint = (0.12, 0.52, 0.42)
+    case "apricot": tint = (0.97, 0.55, 0.25)
+    default: return original
+    }
+    guard let original,
+      let cgImage = original.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    else { return nil }
+    func channel(_ weight: CGFloat) -> CIVector {
+      CIVector(x: 1 - weight, y: 0, z: weight, w: 0)
+    }
+    let source = CIImage(cgImage: cgImage)
+    let result = source.applyingFilter("CIColorMatrix", parameters: [
+      "inputRVector": channel(tint.0), "inputGVector": channel(tint.1),
+      "inputBVector": channel(tint.2)
+    ])
+    let context = CIContext(options: [.workingColorSpace: NSNull()])
+    guard let output = context.createCGImage(result, from: source.extent) else { return original }
+    return NSImage(cgImage: output, size: original.size)
   }
 }
 

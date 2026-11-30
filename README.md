@@ -75,8 +75,8 @@ Large direct uploads and full-file fallbacks from delta mode stay queued on the 
 
 Each device owns a versioned JSON record per Drive file in Google's private app-data folder. The record contains `version`, `document` (Drive file ID), `device` (installation ID), and `position`. Position stores a zero-based page index, a page fingerprint, x and y fractions in unrotated PDF crop-box coordinates, and `readAt` in Unix seconds. The largest reading timestamp wins independently of upload time, subject to device clock accuracy. Both client platforms must use OAuth clients from the same Google Cloud project for shared app data. Local-only documents have no Drive record.
 
-The Open Spread icon artwork and shared light/dark palettes live in `Sources/SimplePDF/Resources`. Android can reuse those resources and the record format.
+The Cobalt Spread icon artwork and shared light/dark palettes live in `Sources/SimplePDF/Resources`. Android can reuse those resources and the record format.
 
-The Finder icon is burgundy Open Spread. In Settings → Appearance, enable **Match Dock icon to app palette** to use the selected Blue, Ink & Paper, Eucalyptus, or Apricot artwork while SimplePDF runs. The system palette uses burgundy. The regular and glass variants follow the window appearance setting.
+Cobalt Spread is the Finder and default Dock icon. The empty Recents screen shows the same artwork. In Settings → Appearance, **Match Dock icon to app palette** tints the running Dock icon for Ink & Paper, Eucalyptus, or Apricot. Blue and System use the original cobalt artwork in both Regular and Liquid Glass.
 
 A replacement build published at the running app’s path makes an **Update ready** arrow appear in the document and library toolbars. Restart reopens the PDF windows and tabs after the usual unsaved-edit prompts. This detects locally installed builds.

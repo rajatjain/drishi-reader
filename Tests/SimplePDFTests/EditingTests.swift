@@ -301,18 +301,15 @@ private final class FakeDrive: URLProtocol {
 }
 
 @Test @MainActor func themedDockAssetsAndUpdateDetection() throws {
-  for palette in ["blue", "ink", "eucalyptus", "apricot"] {
-    for material in ["Regular", "Liquid Glass"] {
-      let name = DockArtwork.name(
-        matchPalette: true, palette: palette, material: material, supportsGlass: true)
-      #expect(DockArtwork.image(name) != nil)
-    }
+  let original = try #require(DockArtwork.original)
+  for palette in ["system", "blue"] {
+    #expect(DockArtwork.image(palette: palette) === original)
   }
-  #expect(
-    DockArtwork.name(
-      matchPalette: false, palette: "blue", material: "Liquid Glass", supportsGlass: true)
-      == "burgundy")
-  #expect(DockArtwork.image("burgundy") != nil)
+  for palette in ["ink", "eucalyptus", "apricot"] {
+    let variant = try #require(DockArtwork.image(palette: palette))
+    #expect(variant !== original)
+    #expect(variant.size == original.size)
+  }
   let plist = try PropertyListSerialization.data(
     fromPropertyList: ["CFBundleIdentifier": "test", "SimplePDFBuildID": "two"], format: .xml,
     options: 0)

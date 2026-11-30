@@ -136,7 +136,16 @@ struct LibraryView: View {
     return VStack(alignment: .leading, spacing: 0) {
       if rows.isEmpty {
         ContentUnavailableView {
-          Label(emptyTitle, systemImage: "doc.text")
+          if page.shelf == .recent, search.isEmpty, let icon = DockArtwork.original {
+            Label {
+              Text(emptyTitle)
+            } icon: {
+              Image(nsImage: icon).renderingMode(.original).resizable()
+                .frame(width: 64, height: 64).accessibilityHidden(true)
+            }
+          } else {
+            Label(emptyTitle, systemImage: "doc.text")
+          }
         } description: {
           if search.isEmpty && page.shelf == .recent {
             Text("PDFs you open will appear here so you can pick up where you left off.")
