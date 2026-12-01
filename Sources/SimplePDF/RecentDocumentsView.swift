@@ -38,10 +38,10 @@ struct RecentDocumentsView: View {
         Image(systemName: "doc.richtext").font(.title2).foregroundStyle(.secondary)
         VStack(alignment: .leading, spacing: 3) {
           Text(row.name).lineLimit(1).truncationMode(.middle)
-          Text(metadata(row)).font(.caption).foregroundStyle(.secondary)
+          Text(metadata(row)).font(Font(InterfaceFont.secondary)).foregroundStyle(.secondary)
         }
         Spacer()
-        Text(row.detail).font(.caption).foregroundStyle(.secondary)
+        Text(row.detail).font(Font(InterfaceFont.secondary)).foregroundStyle(.secondary)
       }.padding(.vertical, 8).contentShape(Rectangle())
     }.buttonStyle(.plain)
   }
@@ -78,14 +78,14 @@ private struct ResumeDocumentView: View {
       }.frame(width: 110, height: 144).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 7) {
         Text(row.name).font(.title2.weight(.semibold)).lineLimit(2).truncationMode(.middle)
-        Text(metadata(row, count: count)).foregroundStyle(.secondary)
+        Text(metadata(row, count: count)).font(Font(InterfaceFont.secondary)).foregroundStyle(.secondary)
         Button(action: row.action) {
           HStack(spacing: 6) {
             if opening { ProgressView().controlSize(.small) }
             Text(opening ? "Opening…" : (row.position == nil ? "Open PDF" : "Resume"))
           }
         }
-          .buttonStyle(.borderedProminent).padding(.top, 4)
+          .font(Font(InterfaceFont.action)).buttonStyle(.borderedProminent).padding(.top, 4)
       }
     }
     .task(id: row.id) {

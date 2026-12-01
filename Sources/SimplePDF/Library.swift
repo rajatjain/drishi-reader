@@ -35,11 +35,11 @@ private struct DriveSignIn: View {
         : "You can still open PDFs from your Mac and keep your place offline.")
         .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 350)
       if configured {
-        Button("Sign in with Google…") { Drive.shared.signIn() }.buttonStyle(.borderedProminent)
+        Button("Sign in with Google…") { Drive.shared.signIn() }.font(Font(InterfaceFont.action)).buttonStyle(.borderedProminent)
       } else {
-        Button("Open PDF…") { App.shared.pick() }
+        Button("Open PDF…") { App.shared.pick() }.font(Font(InterfaceFont.action))
       }
-    }.padding()
+    }.font(Font(InterfaceFont.body)).padding()
   }
 }
 
@@ -119,6 +119,7 @@ struct LibraryView: View {
         UpdateChip()
       }
     }
+    .font(Font(InterfaceFont.body))
     .onChange(of: page.shelf) { _, s in
       selection = nil
       search = ""
@@ -165,11 +166,11 @@ struct LibraryView: View {
           }
         } actions: {
           if !search.isEmpty {
-            Button("Clear Search") { search = "" }
+            Button("Clear Search") { search = "" }.font(Font(InterfaceFont.action))
           } else if page.shelf == .drive {
-            Button("Refresh") { drive.loadFiles() }
+            Button("Refresh") { drive.loadFiles() }.font(Font(InterfaceFont.action))
           } else {
-            Button("Open PDF…") { App.shared.pick() }.buttonStyle(.borderedProminent)
+            Button("Open PDF…") { App.shared.pick() }.font(Font(InterfaceFont.action)).buttonStyle(.borderedProminent)
           }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if page.shelf == .recent, let first = rows.first {
@@ -180,7 +181,7 @@ struct LibraryView: View {
             HStack {
               Label(row.name, systemImage: "doc.richtext")
               if let status = row.openStatus {
-                Text(status).font(.caption).foregroundStyle(.secondary)
+                Text(status).font(Font(InterfaceFont.secondary)).foregroundStyle(.secondary)
               }
             }
           }
@@ -203,11 +204,11 @@ struct LibraryView: View {
           }).sorted(by: { $0.name < $1.name }).first {
             Button("Upload " + upload.name + " (" + upload.size + ")") {
               drive.allowFullUpload(upload)
-            }
+            }.font(Font(InterfaceFont.action))
           }
           Spacer()
           if drive.listing { ProgressView().controlSize(.small) }
-        }.font(.caption).foregroundStyle(.secondary).padding(8)
+        }.font(Font(InterfaceFont.secondary)).foregroundStyle(.secondary).padding(8)
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }
@@ -241,7 +242,7 @@ struct SettingsView: View {
           }
         }
         Toggle("Match Dock icon to app palette", isOn: $matchDockPalette)
-        Text("Dark mode also changes the PDF reading surface.").font(.caption).foregroundStyle(
+        Text("Dark mode also changes the PDF reading surface.").font(Font(InterfaceFont.secondary)).foregroundStyle(
           .secondary)
       }.tabItem { Label("Appearance", systemImage: "circle.lefthalf.filled") }
       Form {
@@ -258,21 +259,21 @@ struct SettingsView: View {
         Toggle("Remember reading position", isOn: $remember)
         Text(
           "Local PDFs remember your place on this Mac. Opened Drive PDFs remain available offline."
-        ).font(.caption).foregroundStyle(.secondary)
+        ).font(Font(InterfaceFont.secondary)).foregroundStyle(.secondary)
       }.tabItem { Label("View", systemImage: "book") }
       Form {
         if let c = drive.credentials {
           LabeledContent("Google Drive", value: c.account)
-          Button("Open from Google Drive…") { App.shared.library(.drive) }
-          Button("Sync Now") { drive.manual() }
+          Button("Open from Google Drive…") { App.shared.library(.drive) }.font(Font(InterfaceFont.action))
+          Button("Sync Now") { drive.manual() }.font(Font(InterfaceFont.action))
           ForEach(
             drive.heldUploads.values.filter { $0.account == c.account }.sorted { $0.name < $1.name }
           ) { upload in
             Button("Upload full PDF · " + upload.name + " (" + upload.size + ")") {
               drive.allowFullUpload(upload)
-            }
+            }.font(Font(InterfaceFont.action))
           }
-          Button("Sign Out") { drive.signOut() }
+          Button("Sign Out") { drive.signOut() }.font(Font(InterfaceFont.action))
         } else {
           DriveSignIn()
         }
@@ -281,9 +282,9 @@ struct SettingsView: View {
             "HTTP sent this session",
             value: "\(drive.transfer.sentBody) B body + \(drive.transfer.sentHeaders) B headers")
         }
-        if !drive.status.isEmpty { Text(drive.status).font(.caption) }
+        if !drive.status.isEmpty { Text(drive.status).font(Font(InterfaceFont.secondary)) }
       }.tabItem { Label("Google Drive", systemImage: "externaldrive") }
-    }.formStyle(.grouped).padding(12).frame(width: 480, height: 300)
+    }.font(Font(InterfaceFont.body)).formStyle(.grouped).padding(12).frame(width: 480, height: 300)
       .onChange(of: alwaysShowToolbar) { _, _ in App.shared.readers.forEach { $0.readingPane.reveal() } }
       .onChange(of: zoom) { _, _ in App.shared.readers.forEach { $0.applyDefaultZoom() } }
       .onChange(of: layout) { _, _ in App.shared.readers.forEach { $0.applyLayout() } }

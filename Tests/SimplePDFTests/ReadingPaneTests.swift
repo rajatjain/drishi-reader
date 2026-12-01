@@ -337,14 +337,23 @@ import Testing
   let selection = try #require(reader.pdf.findString("Choose", withOptions: []).first)
   reader.canvas.setCurrentSelection(selection, animate: false)
   palette.showSelection()
+  func buttons(in view: NSView) -> [MarkupButton] {
+    if let button = view as? MarkupButton { return [button] }
+    return view.subviews.flatMap { buttons(in: $0) }
+  }
+  func control(_ name: String) throws -> MarkupButton {
+    let surface = try #require(palette.surface)
+    return try #require(buttons(in: surface).first { $0.accessibilityLabel() == name })
+  }
   let tools = try #require(palette.surface)
-  let row = try #require(tools.content as? NSStackView)
-  let buttons = row.arrangedSubviews.compactMap { $0 as? NSButton }
-  #expect(buttons.map(\.toolTip) == ["Highlight", "Underline", "Strikethrough"])
+  let actions = buttons(in: tools)
+  #expect(actions.map { $0.accessibilityLabel() } == ["Highlight", "Highlight color", "Underline", "Underline color",
+                                      "Strikethrough", "Strikethrough color"])
   window.contentView?.layoutSubtreeIfNeeded()
-  for button in buttons {
-    #expect(button.frame.width == 40 && button.frame.height == 38)
-    #expect(button.image?.size == NSSize(width: 30, height: 30))
+  for button in actions where !button.title.isEmpty {
+    #expect(button.title == button.accessibilityLabel())
+    #expect(button.font == InterfaceFont.action)
+    #expect(button.frame.width >= button.intrinsicContentSize.width)
   }
   for look in [NSAppearance.Name.aqua, .darkAqua] {
     window.appearance = NSAppearance(named: look)
@@ -359,7 +368,7 @@ import Testing
           #expect((surface is NSGlassEffectView) == (material != "Regular"))
         }
         #expect(bar.content.isDescendant(of: surface))
-        let button = bar === tools ? buttons[1] : pane.zoom
+        let button = bar === tools ? actions[2] : pane.zoom
         let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: pane)
         let hit = try #require(pane.hitTest(pane.convert(point, to: pane.superview)))
         #expect(hit === button || hit.isDescendant(of: button))
@@ -374,7 +383,36 @@ import Testing
       }
     }
   }
-  buttons[1].performClick(nil)
+  try control("Highlight color").performClick(nil)
+  let paletteSurface = try #require(palette.surface)
+  let back = try control("Back to annotation tools")
+  let yellow = try control("Yellow")
+  window.contentView?.layoutSubtreeIfNeeded()
+  let backRect = back.convert(back.bounds, to: paletteSurface)
+  let swatchRect = yellow.convert(yellow.bounds, to: paletteSurface)
+  #expect(abs(backRect.midY - swatchRect.midY) <= 0.5)
+  #expect(backRect.maxX < swatchRect.minX)
+  back.performClick(nil)
+  try control("Underline color").performClick(nil)
+  try control("Custom color").performClick(nil)
+  let picker = try #require(palette.customPopover?.contentViewController as? NSHostingController<CustomMarkupColorPicker>)
+  let custom = NSColor(srgbRed: 0.1, green: 0.4, blue: 0.7, alpha: 1)
+  picker.rootView.apply(custom)
+  #expect(reader.canvas.currentSelection?.string == selection.string)
+  #expect(!reader.dirty)
+  #expect(reader.pdf.page(at: 0)?.annotations.isEmpty == true)
+  #expect(reader.markupColors.color(for: .underline) == custom)
+  for (tool, swatch) in [("Highlight", "Green"), ("Underline", "Purple"), ("Strikethrough", "Orange")] {
+    try control(tool + " color").performClick(nil)
+    try control(swatch).performClick(nil)
+    #expect(try control(tool + " color").accessibilityValue() as? String == swatch)
+  }
+  let remembered = MarkupColors(preferences: try #require(UserDefaults(suiteName: suite)))
+  for (type, name) in [(PDFAnnotationSubtype.highlight, "Green"), (.underline, "Purple"), (.strikeOut, "Orange")] {
+    let expected = try #require(markupSwatches.first { $0.0 == name })
+    #expect(remembered.color(for: type) == expected.1.usingColorSpace(.sRGB))
+  }
+  try control("Underline").performClick(nil)
   let page = try #require(reader.pdf.page(at: 0))
   let mark = try #require(page.annotations.first { $0.type == "Underline" })
   #expect(!palette.isShown)
@@ -387,13 +425,9 @@ import Testing
   #expect(NSCursor.current == .pointingHand)
   palette.show(mark: mark, at: reader.canvas.convert(mark.bounds, from: page))
   let editor = try #require(palette.surface)
-  #expect(editor.intrinsicContentSize.width > tools.intrinsicContentSize.width)
+  #expect(pane.bounds.contains(editor.frame))
   window.contentView?.layoutSubtreeIfNeeded()
-  func editorButtons(in view: NSView) -> [MarkupButton] {
-    if let button = view as? MarkupButton { return [button] }
-    return view.subviews.flatMap { editorButtons(in: $0) }
-  }
-  let editButtons = editorButtons(in: editor)
+  let editButtons = buttons(in: editor)
   #expect(editButtons.count == 12)
   let underline = try #require(editButtons.first { $0.toolTip == "Underline" })
   #expect(underline.accessibilityValue() as? String == "Selected")

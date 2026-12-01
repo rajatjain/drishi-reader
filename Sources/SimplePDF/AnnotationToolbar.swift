@@ -1,6 +1,22 @@
 import AppKit
 import PDFKit
 
+final class AnnotationPointer: NSView {
+  var pointsDown = true { didSet { needsDisplay = true } }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func draw(_ dirtyRect: NSRect) {
+    let base = pointsDown ? bounds.maxY : bounds.minY
+    let path = NSBezierPath()
+    path.move(to: NSPoint(x: 0.5, y: base))
+    path.line(to: NSPoint(x: bounds.midX, y: pointsDown ? 0.5 : bounds.maxY - 0.5))
+    path.line(to: NSPoint(x: bounds.maxX - 0.5, y: base))
+    NSColor.windowBackgroundColor.setFill()
+    path.fill()
+    NSColor.separatorColor.setStroke()
+    path.stroke()
+  }
+}
+
 func markImage(_ type: PDFAnnotationSubtype, ink: NSColor) -> NSImage {
   let image = NSImage(size: NSSize(width: 30, height: 30), flipped: false) { bounds in
     let highlight = type == .highlight
@@ -37,31 +53,47 @@ private func contrastingInk(_ color: NSColor) -> NSColor {
 }
 
 final class MarkupButton: NSButton {
+  private static let iconBox: CGFloat = 15
+  private static let iconGap: CGFloat = 5
+  private static let horizontalPadding: CGFloat = 7
   private let choose: (NSButton) -> Void
   private let selectedItem: Bool
   private var hoverArea: NSTrackingArea?
   private(set) var hovered = false { didSet { needsDisplay = true } }
 
-  init(_ name: String, image: NSImage?, selected: Bool = false, width: CGFloat = 40, height: CGFloat = 38,
+  init(_ name: String, image: NSImage?, selected: Bool = false, width: CGFloat? = 40, height: CGFloat = 38,
+       showsTitle: Bool = false,
        choose: @escaping (NSButton) -> Void) {
     self.choose = choose
     selectedItem = selected
     super.init(frame: .zero)
     self.image = image
-    imagePosition = .imageOnly
+    imagePosition = showsTitle ? .imageLeading : .imageOnly
     imageScaling = .scaleNone
-    title = ""
+    font = InterfaceFont.action
+    title = showsTitle ? name : ""
     target = self
     action = #selector(performChoice)
-    toolTip = name
+    toolTip = showsTitle ? nil : name
     setAccessibilityLabel(name)
     setAccessibilityValue(selected ? "Selected" : "")
-    widthAnchor.constraint(equalToConstant: width).isActive = true
+    if let width { widthAnchor.constraint(equalToConstant: width).isActive = true }
+    setContentCompressionResistancePriority(.required, for: .horizontal)
     heightAnchor.constraint(equalToConstant: height).isActive = true
     isBordered = false
   }
   required init?(coder: NSCoder) { fatalError() }
   @objc private func performChoice() { choose(self) }
+  private var labelText: NSAttributedString {
+    NSAttributedString(string: title, attributes: [.font: InterfaceFont.action, .foregroundColor: NSColor.labelColor])
+  }
+  override var intrinsicContentSize: NSSize {
+    var size = super.intrinsicContentSize
+    if !title.isEmpty {
+      size.width = ceil(labelText.size().width) + Self.iconBox + Self.iconGap + 2 * Self.horizontalPadding
+    }
+    return size
+  }
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -78,11 +110,23 @@ final class MarkupButton: NSButton {
     if selectedItem || hovered || isHighlighted {
       let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)
       let tint = selectedItem ? NSColor.controlAccentColor : .labelColor
-      tint.withAlphaComponent(isHighlighted ? 0.32 : (hovered ? 0.22 : 0.12)).setFill()
+      tint.withAlphaComponent(isHighlighted ? 0.20 : (hovered ? 0.10 : 0.12)).setFill()
       path.fill()
-      tint.withAlphaComponent(selectedItem ? 0.75 : 0.38).setStroke()
+      tint.withAlphaComponent(selectedItem ? 0.65 : 0.20).setStroke()
       path.lineWidth = 1
       path.stroke()
+    }
+    if !title.isEmpty {
+      let text = labelText
+      let size = text.size()
+      let start = bounds.midX - (Self.iconBox + Self.iconGap + ceil(size.width)) / 2
+      if let image {
+        let box = NSRect(x: start, y: bounds.midY - Self.iconBox / 2, width: Self.iconBox, height: Self.iconBox)
+        image.draw(in: fitted(image.size, in: box), from: .zero, operation: .sourceOver, fraction: 1,
+                   respectFlipped: true, hints: nil)
+      }
+      text.draw(at: NSPoint(x: start + Self.iconBox + Self.iconGap, y: bounds.midY - size.height / 2))
+      return
     }
     guard let image else { return }
     let rect = CGRect(x: bounds.midX - image.size.width / 2, y: bounds.midY - image.size.height / 2,
@@ -96,8 +140,7 @@ final class MarkupButton: NSButton {
   }
 }
 
-func swatchImage(preset: NSColor?, current: NSColor, selected: Bool) -> NSImage {
-  let diameter: CGFloat = 22
+func swatchImage(preset: NSColor?, current: NSColor, selected: Bool, diameter: CGFloat = 22) -> NSImage {
   return NSImage(size: NSSize(width: diameter, height: diameter), flipped: false) { rect in
     guard let cg = NSGraphicsContext.current?.cgContext else { return false }
     cg.saveGState()
@@ -115,6 +158,9 @@ func swatchImage(preset: NSColor?, current: NSColor, selected: Bool) -> NSImage 
       }
     }
     cg.restoreGState()
+    let rim = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
+    NSColor.labelColor.withAlphaComponent(0.18).setStroke()
+    rim.stroke()
     if selected, let preset {
       let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 14, weight: .bold),
                                                         .foregroundColor: contrastingInk(preset)]

@@ -216,7 +216,8 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
     guard nodes.indices.contains(row) else { return 28 }
     let item = nodes[row]
     let width = max(48, (tableColumns.first?.width ?? 200) - indent(item.depth) - 64)
-    let font = bookmarkFont(item.node)
+    // Reserve the selected weight so selecting a row never clips a wrapped title.
+    let font = InterfaceFont.action
     let name = (item.node.label ?? "Untitled") as NSString
     let height = name.boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
       options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).height
@@ -227,8 +228,10 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
       noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<numberOfRows))
     }
   }
-  private func bookmarkFont(_ outline: PDFOutline) -> NSFont {
-    .systemFont(ofSize: 12, weight: outline.numberOfChildren > 0 ? .medium : .regular)
+  func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+    guard let bookmark = rowView as? BookmarkRow,
+          let cell = rowView.view(atColumn: 0) as? NSStackView else { return }
+    bookmark.bookmarkTitle = cell.arrangedSubviews.compactMap { $0 as? NSTextField }.first
   }
   func tableView(_ table: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
     if bookmarks {
@@ -239,7 +242,7 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
       title.maximumNumberOfLines = 0
       title.lineBreakMode = .byWordWrapping
       title.toolTip = name
-      title.font = bookmarkFont(n.node)
+      title.font = isRowSelected(row) ? InterfaceFont.action : InterfaceFont.body
       title.setContentHuggingPriority(.defaultLow, for: .horizontal)
       title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
       let v = NSStackView()
@@ -263,7 +266,7 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
       v.addArrangedSubview(NSView())
       if let page = destination(n.node)?.page, let index = reader?.pdf.index(for: page), index != NSNotFound {
         let number = NSTextField(labelWithString: String(index + 1))
-        number.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        number.font = InterfaceFont.secondaryDigits
         number.textColor = .secondaryLabelColor
         number.setContentCompressionResistancePriority(.required, for: .horizontal)
         v.addArrangedSubview(number)

@@ -390,7 +390,7 @@ private final class LocationFixture: URLProtocol {
   let reloaded = MarkupColors(preferences: try #require(UserDefaults(suiteName: suite)))
   let second = try Reader(url: next, store: store, markupColors: reloaded)
   defer { second.close() }
-  for (tool, expected) in [(PDFAnnotationSubtype.highlight, color("#FFD60A")), (.underline, teal), (.strikeOut, color("#007AFF"))] {
+  for (tool, expected) in [(PDFAnnotationSubtype.highlight, color("#FFE45C")), (.underline, teal), (.strikeOut, color("#007AFF"))] {
     let selection = try #require(second.pdf.findString("selection", withOptions: []).first)
     second.mark(tool, selection: selection)
     let name = tool.rawValue.trimmingCharacters(in: CharacterSet(charactersIn: "/"))

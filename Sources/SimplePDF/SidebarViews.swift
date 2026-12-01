@@ -13,6 +13,11 @@ final class ThumbnailRow: NSTableRowView {
 }
 
 final class BookmarkRow: NSTableRowView {
+  weak var bookmarkTitle: NSTextField? {
+    didSet { updateTitleFont() }
+  }
+  override var isSelected: Bool { didSet { updateTitleFont() } }
+  private func updateTitleFont() { bookmarkTitle?.font = isSelected ? InterfaceFont.action : InterfaceFont.body }
   var guideX: CGFloat?
   var startsGroup = false
   override func drawBackground(in dirtyRect: NSRect) {
@@ -111,12 +116,13 @@ extension Sidebar {
     scroll.contentView.postsBoundsChangedNotifications = true
     NotificationCenter.default.addObserver(self, selector: #selector(scheduleThumbnails), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
 
+    searchField.font = InterfaceFont.body
     searchField.placeholderString = "Search Bookmarks"
     searchField.setAccessibilityLabel("Search bookmarks")
     searchField.delegate = self
     emptyMessage.textColor = .secondaryLabelColor
     emptyMessage.alignment = .center
-    emptyMessage.font = .systemFont(ofSize: 12)
+    emptyMessage.font = InterfaceFont.secondary
     addButton.target = self
     addButton.action = #selector(addBookmark)
     addButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
@@ -124,6 +130,7 @@ extension Sidebar {
     addButton.bezelStyle = .accessoryBarAction
     addButton.isBordered = false
 
+    switcher.font = InterfaceFont.action
     switcher.segmentDistribution = .fillEqually
     let modes = NSStackView(views: [toggle, switcher])
     modes.spacing = 4
@@ -136,11 +143,11 @@ extension Sidebar {
     headerSurface = surface
     searchField.isHidden = !bookmarks
     emptyMessage.isHidden = true
-    pageLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    pageLabel.font = InterfaceFont.secondaryDigits
     pageLabel.textColor = .secondaryLabelColor
     pageLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
     addButton.controlSize = .small
-    addButton.font = .systemFont(ofSize: 11)
+    addButton.font = InterfaceFont.secondary
     addButton.lineBreakMode = .byTruncatingTail
     addButton.toolTip = "Add Bookmark…"
     let actions = NSStackView(views: [addButton, NSView(), pageLabel])

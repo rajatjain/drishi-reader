@@ -807,7 +807,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
       guard openingEntry.driveID != nil else { return nil }
       t.view = cloudLabel
       t.label = "Sync Status"
-      cloudLabel.font = .preferredFont(forTextStyle: .caption1)
+      cloudLabel.font = InterfaceFont.secondary
       return t
     }
     return nil

@@ -48,7 +48,7 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
     _ = button("chevron.left", "Previous Page", #selector(Reader.previousPage), using: previousPageButton)
     _ = button("chevron.right", "Next Page", #selector(Reader.nextPage), using: nextPageButton)
     pageField.alignment = .center
-    pageField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    pageField.font = InterfaceFont.actionDigits
     pageField.bezelStyle = .roundedBezel
     pageField.delegate = self
     pageField.setAccessibilityLabel("Page number")
@@ -56,10 +56,10 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
     pageField.usesSingleLineMode = true
     pageWidth = pageField.widthAnchor.constraint(equalToConstant: 54)
     pageWidth.isActive = true
-    total.font = .systemFont(ofSize: 11)
+    total.font = InterfaceFont.secondaryDigits
     total.textColor = .secondaryLabelColor
     ReaderToolbarSurface.style(zoom, fixedWidth: false)
-    zoom.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    zoom.font = InterfaceFont.actionDigits
     zoom.target = self
     zoom.action = #selector(chooseZoom)
     zoom.setAccessibilityLabel("Zoom percentage")

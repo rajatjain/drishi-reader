@@ -1,7 +1,7 @@
 import PDFKit
 
 // Fixed sRGB swatches match the color written into the PDF in either appearance.
-private let highlightYellow = color("#FFD60A")
+private let highlightYellow = color("#FFE45C")
 private let underlineRed = color("#FF3B30")
 private let strikethroughBlue = color("#007AFF")
 

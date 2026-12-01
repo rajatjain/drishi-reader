@@ -35,8 +35,8 @@ struct CustomMarkupColorPicker: View {
         Spacer()
         Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
         Button("Apply") { apply(chosen) }.keyboardShortcut(.defaultAction)
-      }
-    }.padding(14).frame(width: 290)
+      }.font(Font(InterfaceFont.action))
+    }.font(Font(InterfaceFont.body)).padding(14).frame(width: 290)
   }
 
   private func channel(_ name: String, _ value: Binding<Double>, max: Double, unit: String) -> some View {

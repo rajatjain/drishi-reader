@@ -83,8 +83,8 @@ struct UpdateChip: View {
           Spacer()
           Button("Later") { showing = false }.keyboardShortcut(.cancelAction)
           Button("Restart") { showing = false; App.shared.restartForUpdate() }.keyboardShortcut(.defaultAction)
-        }
-      }.padding().frame(width: 265)
+        }.font(Font(InterfaceFont.action))
+      }.font(Font(InterfaceFont.body)).padding().frame(width: 265)
     }
   }
 }

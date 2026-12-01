@@ -23,12 +23,14 @@ class ReaderToolbarSurface: NSView {
   }
   required init?(coder: NSCoder) { fatalError() }
 
+  func makeGlassContentView() -> NSView { NSView() }
+
   func applyAppearance(material: String? = defaults.string(forKey: "material")) {
     let glass: Bool
     if #available(macOS 26, *) { glass = material != "Regular" } else { glass = false }
     guard glassEnabled != glass else { return }
     glassEnabled = glass
-    let container = NSView()
+    let container = glass ? makeGlassContentView() : NSView()
     let surface: NSView
     if glass, #available(macOS 26, *) {
       let effect = NSGlassEffectView()
@@ -99,6 +101,15 @@ class ReaderToolbarSurface: NSView {
 
 /// Claim the pointer above PDFKit's overlapping text and link tracking areas.
 final class AnnotationToolbarSurface: ReaderToolbarSurface {
+  // PDF glyphs immediately behind these controls need stronger occlusion than window chrome.
+  private final class Backdrop: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+      NSColor.windowBackgroundColor.withAlphaComponent(0.96).setFill()
+      NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 13, yRadius: 13).fill()
+    }
+  }
+  override func makeGlassContentView() -> NSView { Backdrop() }
+
   override func resetCursorRects() {
     super.resetCursorRects()
     addCursorRect(visibleRect, cursor: .arrow)
