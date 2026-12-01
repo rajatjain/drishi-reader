@@ -3,6 +3,7 @@ import PDFKit
 
 final class WorkspaceWindow: NSWindow {
   var libraryPage: LibraryPage?
+  var epub: EPUBReader?
   var pendingTab: ReadingSession.Tab?
   var pendingStore: Store?
   var loadTask: Task<Void, Never>?
@@ -61,6 +62,7 @@ final class WorkspaceWindow: NSWindow {
 
   func open(_ url: URL) {
     guard opening == nil, let window, window.libraryPage === self else { return }
+    if url.isEPUB { App.shared.open(url, from: window); return }
     opening = url
     Task {
       defer { opening = nil }

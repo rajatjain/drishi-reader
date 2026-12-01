@@ -3,8 +3,7 @@ import SwiftUI
 
 extension Entry {
   var lastUsed: Date {
-    guard let position else { return opened }
-    return max(opened, Date(timeIntervalSince1970: position.readAt))
+    max(opened, Date(timeIntervalSince1970: epubPosition?.readAt ?? position?.readAt ?? 0))
   }
 }
 
@@ -49,6 +48,7 @@ struct RecentDocumentsView: View {
 
 private func metadata(_ row: FileRow, count: Int? = nil) -> String {
   var parts = [row.location]
+  if let epub = row.epubPosition { parts.append(epub.label) }
   if let index = row.position?.page, index >= 0, index < Int.max {
     let number = index + 1
     if let count, count >= number {
@@ -82,7 +82,7 @@ private struct ResumeDocumentView: View {
         Button(action: row.action) {
           HStack(spacing: 6) {
             if opening { ProgressView().controlSize(.small) }
-            Text(opening ? "Opening…" : (row.position == nil ? "Open PDF" : "Resume"))
+            Text(opening ? "Opening…" : (row.position == nil && row.epubPosition == nil ? "Open" : "Resume"))
           }
         }
           .font(Font(InterfaceFont.action)).buttonStyle(.borderedProminent).padding(.top, 4)
@@ -90,6 +90,7 @@ private struct ResumeDocumentView: View {
     }
     .task(id: row.id) {
       let url = URL(fileURLWithPath: row.id)
+      guard !url.isEPUB else { return }
       let result = await Task.detached(priority: .utility) { () -> (NSImage, Int)? in
         guard let doc = PDFDocument(url: url), !doc.isLocked, let first = doc.page(at: 0) else { return nil }
         return (first.thumbnail(of: NSSize(width: 220, height: 288), for: .cropBox), doc.pageCount)

@@ -5,6 +5,7 @@ struct ReadingSession: Codable {
   struct Tab: Codable {
     var path: String?
     var shelf: String?
+    var epubAppearance: Bool?
     var zoom: CGFloat?
     var fitsPage: Bool?
     var bookmarks: Bool?
@@ -42,6 +43,9 @@ struct ReadingSession: Codable {
                      bookmarks: reader.switcher.selectedSegment == 1, sidebarHidden: reader.split.arrangedSubviews.first?.isHidden == true,
                      sidebarWidth: reader.split.arrangedSubviews.first?.frame.width, centerPage: stop?.page, centerPoint: stop?.center,
                      revision: reader.renderRevision, readAt: reader.entry.position?.readAt)
+        }
+        if let epub = (tab as? WorkspaceWindow)?.epub {
+          return Tab(path: epub.url.path, epubAppearance: epub.appearanceTab, sidebarHidden: epub.sidebarHidden)
         }
         if let pending = (tab as? WorkspaceWindow)?.pendingTab { return pending }
         return Tab(shelf: (tab as? WorkspaceWindow)?.libraryPage?.shelf?.rawValue)

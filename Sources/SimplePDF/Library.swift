@@ -22,6 +22,7 @@ enum Shelf: String, CaseIterable, Identifiable {
 struct FileRow: Identifiable {
   let id, name, location, detail: String
   var position: Position? = nil
+  var epubPosition: EPUBPosition? = nil
   var openStatus: String? = nil
   let action: () -> Void
 }
@@ -32,12 +33,12 @@ private struct DriveSignIn: View {
       Text(configured ? "Connect Google Drive" : "Google Drive is unavailable in this build").font(.headline)
       Text(configured
         ? "Sign in to read Drive PDFs and sync your place across devices."
-        : "You can still open PDFs from your Mac and keep your place offline.")
+        : "You can still open PDFs and EPUBs from your Mac and keep your place offline.")
         .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 350)
       if configured {
         Button("Sign in with Google…") { Drive.shared.signIn() }.font(Font(InterfaceFont.action)).buttonStyle(.borderedProminent)
       } else {
-        Button("Open PDF…") { App.shared.pick() }.font(Font(InterfaceFont.action))
+        Button("Open File…") { App.shared.pick() }.font(Font(InterfaceFont.action))
       }
     }.font(Font(InterfaceFont.body)).padding()
   }
@@ -77,8 +78,8 @@ struct LibraryView: View {
       return FileRow(
         id: e.path, name: e.name, location: e.driveID == nil ? "Locals" : "Google Drive",
         detail: (shelf == .recent ? e.lastUsed : e.opened).formatted(date: .abbreviated, time: .shortened),
-        position: e.position,
-        openStatus: reader.map { $0.dirty ? "Unsaved changes" : "Open" },
+        position: e.position, epubPosition: e.epubPosition,
+        openStatus: App.shared.libraryWindows.contains(where: { $0.epub?.url.path == e.path }) ? "Open" : reader.map { $0.dirty ? "Unsaved changes" : "Open" },
         action: { page.open(URL(fileURLWithPath: e.path)) })
     }
   }
@@ -104,7 +105,7 @@ struct LibraryView: View {
         fileList.navigationTitle(page.shelf?.rawValue ?? "Documents")
           .searchable(text: $search, placement: .toolbar)
           .toolbar {
-            Button("Open PDF…", systemImage: "folder") { App.shared.pick() }
+            Button("Open File…", systemImage: "folder") { App.shared.pick() }
             if page.shelf == .drive {
               Button("Refresh", systemImage: "arrow.clockwise") {
                 drive.loadFiles()
@@ -141,8 +142,8 @@ struct LibraryView: View {
   }
 
   private var emptyTitle: String {
-    if !search.isEmpty { return "No matching PDFs" }
-    return page.shelf == .recent ? "Open your first PDF" : "No PDFs here yet"
+    if !search.isEmpty { return "No matching documents" }
+    return page.shelf == .recent ? "Open your first document" : "No documents here yet"
   }
 
   private var fileList: some View {
@@ -162,7 +163,7 @@ struct LibraryView: View {
           }
         } description: {
           if search.isEmpty && page.shelf == .recent {
-            Text("PDFs you open will appear here so you can pick up where you left off.")
+            Text("PDFs and EPUBs you open will appear here so you can pick up where you left off.")
           }
         } actions: {
           if !search.isEmpty {
@@ -170,7 +171,7 @@ struct LibraryView: View {
           } else if page.shelf == .drive {
             Button("Refresh") { drive.loadFiles() }.font(Font(InterfaceFont.action))
           } else {
-            Button("Open PDF…") { App.shared.pick() }.font(Font(InterfaceFont.action)).buttonStyle(.borderedProminent)
+            Button("Open File…") { App.shared.pick() }.font(Font(InterfaceFont.action)).buttonStyle(.borderedProminent)
           }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if page.shelf == .recent, let first = rows.first {
@@ -258,7 +259,7 @@ struct SettingsView: View {
         }
         Toggle("Remember reading position", isOn: $remember)
         Text(
-          "Local PDFs remember your place on this Mac. Opened Drive PDFs remain available offline."
+          "Local PDFs and EPUBs remember your place on this Mac. Opened Drive PDFs remain available offline."
         ).font(Font(InterfaceFont.secondary)).foregroundStyle(.secondary)
       }.tabItem { Label("View", systemImage: "book") }
       Form {

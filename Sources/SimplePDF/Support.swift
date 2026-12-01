@@ -46,6 +46,7 @@ struct Entry: Codable {
   var account: String?
   var opened: Date
   var position: Position?
+  var epubPosition: EPUBPosition?
 }
 final class Store {
   static let shared = Store()

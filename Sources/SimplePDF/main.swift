@@ -61,6 +61,7 @@ import UniformTypeIdentifiers
       if !r.permitClose() { restartRequested = false; return .terminateCancel }
       r.remember()
     }
+    libraryWindows.forEach { $0.epub?.flushPosition() }
     if restartRequested {
       do { try scheduleRestart() } catch { restartRequested = false; alert(error); return .terminateCancel }
     }
@@ -135,6 +136,10 @@ import UniformTypeIdentifiers
       existing.window?.makeKeyAndOrderFront(nil)
       return
     }
+    if let window = libraryWindows.first(where: { $0.epub?.url == url.standardizedFileURL }) {
+      window.makeKeyAndOrderFront(nil)
+      return
+    }
     if sessionTab == nil, let pending = libraryWindows.first(where: { $0.representedURL?.standardizedFileURL == url.standardizedFileURL && $0.pendingTab != nil }) {
       pending.makeKeyAndOrderFront(nil)
       loadPending(pending)
@@ -142,6 +147,28 @@ import UniformTypeIdentifiers
     }
     do {
       let reusable = parent?.libraryPage != nil || (sessionTab != nil && parent?.pendingTab != nil) ? parent : nil
+      if url.isEPUB {
+        let window = reusable ?? showLibraryTab(in: parent)
+        let store = window.pendingStore ?? window.libraryPage?.store ?? .shared
+        let epub = EPUBReader(url: url.standardizedFileURL, store: store)
+        epub.appearanceTab = sessionTab?.epubAppearance ?? false
+        epub.sidebarHidden = sessionTab?.sidebarHidden ?? false
+        window.cancelPendingLoad()
+        window.pendingTab = nil
+        window.pendingStore = nil
+        window.libraryPage = nil
+        window.epub = epub
+        window.title = url.lastPathComponent
+        window.tab.title = url.lastPathComponent
+        window.representedURL = url
+        let frame = window.frame
+        let host = EPUBHostingController(rootView: EPUBReadingView(reader: epub))
+        host.sizingOptions = [.minSize]
+        window.contentViewController = host
+        window.setFrame(frame, display: true)
+        window.makeKeyAndOrderFront(nil)
+        return
+      }
       let previousFrame = reusable?.frame
       let reader = try Reader(url: url, store: reusable?.pendingStore ?? reusable?.libraryPage?.store ?? .shared, in: reusable, document: document, sessionTab: sessionTab, prepared: prepared)
       guard let window = reader.window else { return }
@@ -175,6 +202,7 @@ import UniformTypeIdentifiers
     guard !assemblingSession, w.loadTask == nil, let tab = w.pendingTab, let path = tab.path,
           let store = w.pendingStore, let surface = w.contentView as? PendingDocumentView else { return }
     let url = URL(fileURLWithPath: path).standardizedFileURL
+    if url.isEPUB { open(url, from: w, sessionTab: tab); return }
     let revision = RenderRevision(url)
     let position = store.entry(url)?.position
     if let revision, let zoom = tab.zoom,
@@ -211,7 +239,7 @@ import UniformTypeIdentifiers
   @objc func pick() {
     let parent = activeWorkspace
     let panel = NSOpenPanel()
-    panel.allowedContentTypes = [.pdf]
+    panel.allowedContentTypes = [.pdf, .epub]
     panel.allowsMultipleSelection = true
     if let parent {
       panel.beginSheetModal(for: parent) { result in
@@ -265,7 +293,9 @@ import UniformTypeIdentifiers
 
   func windowWillClose(_ notification: Notification) {
     guard let w = notification.object as? WorkspaceWindow else { return }
+    w.epub?.close()
     closingLastWorkspace(w)
+    if w.epub != nil { w.epub = nil; model.revision += 1 }
     w.cancelPendingLoad(); w.pendingTab = nil; w.pendingStore = nil
     w.libraryPage = nil
     libraryWindows.removeAll { $0 === w }
@@ -310,7 +340,7 @@ import UniformTypeIdentifiers
     app.addItem(menuItem("Quit SimplePDF", #selector(NSApplication.terminate(_:)), "q"))
     let file = group("File")
     for (s, sel, k) in [
-      ("Open PDF…", #selector(pick), "o"), ("New Window", #selector(newWindow), "n"),
+      ("Open File…", #selector(pick), "o"), ("New Window", #selector(newWindow), "n"),
       ("New Tab", #selector(newTab), "t"), ("Documents", #selector(documents), "l"),
       ("Google Drive…", #selector(driveLibrary), ""), ("Sync Now", #selector(sync), ""),
     ] { file.addItem(menuItem(s, sel, k, target: self)) }
