@@ -109,7 +109,6 @@ function createRendition(fitPage) {
     rendition.hooks.content.register(contents => {
         styleChapter(contents);
         contents.document.addEventListener("wheel", pageWheel, { passive:false });
-        contents.document.addEventListener("keydown", keyNavigation);
     });
     rendition.on("displayError", () => send("error", {message:"This chapter could not be opened."}));
     rendition.on("relocated", loc => {
@@ -315,15 +314,24 @@ function pageWheel(event) {
     }
 }
 document.addEventListener("wheel", pageWheel, { passive:false });
-function keyNavigation(event) {
-    if (event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
-    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-        event.preventDefault();
-        turn(event.key === "ArrowRight" ? 1 : -1);
-    }
+function turn(delta) {
+    return inReadingOrder(async () => {
+        if (rendition.settings.flow === "paginated") {
+            return delta > 0 ? rendition.next() : rendition.prev();
+        }
+        const manager = rendition.manager;
+        const container = manager.container;
+        const height = container.clientHeight;
+        if (!height) return;
+        // Load adjoining sections before scrolling across a chapter boundary.
+        await manager.q.enqueue(() => manager.check(0, height));
+        const chapter = manager.visible()[0]?.contents;
+        const lineHeight = chapter && parseFloat(chapter.window.getComputedStyle(chapter.document.body).lineHeight);
+        const overlap = Math.min(lineHeight || 24, height / 2);
+        container.scrollTop += delta * Math.max(1, height - Math.round(overlap));
+        rendition.reportLocation();
+    });
 }
-document.addEventListener("keydown", keyNavigation);
-function turn(delta) { return inReadingOrder(() => delta > 0 ? rendition.next() : rendition.prev()); }
 function goChapter(i) { return inReadingOrder(() => rendition.display(toc[i].href)); }
 async function findText(query) {
     const generation = ++searchGeneration;

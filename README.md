@@ -17,7 +17,7 @@ Run the regression suite with `Scripts/test.sh`. Its loopback network tests use 
 
 ## Local EPUB reading
 
-Open a local EPUB from Finder, Open File (⌘O), or Recents. EPUB and PDF documents share the same windows and tabs. The EPUB sidebar has **Contents** for chapter navigation and **Appearance** for font, text size, alignment (publisher default, left, center, right, or justified), and scrolling or paginated layout. **Aa** opens Appearance and **⌘F** searches the book. Fixed-layout books retain their publisher typography. With reading-position memory enabled, reopening the same edition restores the passage on this Mac. The reader bundles FeedBasket’s epub.js and JSZip rendering stack and works offline. DRM-protected books are unsupported.
+Open a local EPUB from Finder, Open File (⌘O), or Recents. EPUB and PDF documents share the same windows and tabs. The EPUB sidebar has **Contents** for chapter navigation and **Appearance** for font, text size, alignment (publisher default, left, center, right, or justified), and scrolling or paginated layout. With focus in the book, ↑, ←, and Page Up go back one screen. ↓, →, and Page Down go forward. Scroll mode keeps one line of overlap. **Aa** opens Appearance and **⌘F** searches the book. Fixed-layout books retain their publisher typography. With reading-position memory enabled, reopening the same edition restores the passage on this Mac. The reader bundles FeedBasket’s epub.js and JSZip rendering stack and works offline. DRM-protected books are unsupported.
 
 ## Reading and editing
 

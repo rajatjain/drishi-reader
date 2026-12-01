@@ -264,20 +264,86 @@ extension EPUBReaderTests {
   try pressChevron("Previous screen")
   try await Task.sleep(for: .milliseconds(500))
   #expect(try await screen() == original)
-  window.makeFirstResponder(nil)
-  func pressArrow(forward: Bool) async throws {
-    let character = forward ? "\u{F703}" : "\u{F702}"
-    let arrow = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+  window.makeFirstResponder(view)
+  func press(_ key: NSEvent.SpecialKey, _ code: UInt16) async throws {
+    let character = String(try #require(UnicodeScalar(key.rawValue)))
+    let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
       windowNumber: window.windowNumber, context: nil, characters: character, charactersIgnoringModifiers: character,
-      isARepeat: false, keyCode: forward ? 124 : 123))
-    window.sendEvent(arrow)
-    try await Task.sleep(for: .milliseconds(500))
+      isARepeat: false, keyCode: code))
+    window.sendEvent(event)
+    try await Task.sleep(for: .milliseconds(350))
   }
-  try await pressArrow(forward: true)
-  #expect(try await screen() == next)
-  try await pressArrow(forward: false)
-  #expect(try await screen() == original)
-  try await pressArrow(forward: true)
+  let pairs: [(NSEvent.SpecialKey, UInt16, NSEvent.SpecialKey, UInt16)] = [
+    (.rightArrow, 124, .leftArrow, 123), (.downArrow, 125, .upArrow, 126), (.pageDown, 121, .pageUp, 116)
+  ]
+  for (forward, forwardCode, backward, backwardCode) in pairs {
+    try await press(forward, forwardCode)
+    #expect(try await screen() == next)
+    try await press(backward, backwardCode)
+    #expect(try await screen() == original)
+  }
+  // Find keeps its text-editing keys.
+  reader.showFind = true
+  try await Task.sleep(for: .milliseconds(600))
+  let editor = try #require(window.firstResponder as? NSTextView)
+  editor.insertText("river", replacementRange: editor.selectedRange())
+  let finding = try await screen()
+  try await press(.leftArrow, 123)
+  #expect(editor.selectedRange().location == 4)
+  #expect(try await screen() == finding)
+  reader.showFind = false
+  try await Task.sleep(for: .milliseconds(600))
+
+  // Up and Down navigate chapter rows while Contents has keyboard focus.
+  func chapterList(in view: NSView) -> NSTableView? {
+    if let table = view as? NSTableView { return table }
+    for child in view.subviews { if let table = chapterList(in: child) { return table } }
+    return nil
+  }
+  let content = try #require(window.contentView)
+  let table = try #require(chapterList(in: content))
+  window.makeFirstResponder(table)
+  try await press(.upArrow, 126)
+  #expect(table.selectedRow == saved.chapter - 1)
+  try await press(.downArrow, 125)
+  #expect(table.selectedRow == saved.chapter)
+  window.makeFirstResponder(view)
+
+  // From the first screen in a chapter, paging back crosses the spine boundary.
+  reader.call("goChapter", saved.chapter)
+  try await Task.sleep(for: .milliseconds(400))
+  try await press(.pageUp, 116)
+  #expect((reader.position?.chapter ?? saved.chapter) < saved.chapter)
+  try await press(.pageDown, 121)
+  #expect(reader.position?.chapter == saved.chapter)
+  defaults.set(false, forKey: "epubPaginated")
+  try await Task.sleep(for: .milliseconds(700))
+  // Center the viewport within the current chapter to avoid loading or trimming
+  // adjacent chapters while measuring the single-screen scroll distance.
+  _ = try await view.callAsyncJavaScript("""
+    const c = rendition.getContents().find(c => c.sectionIndex === rendition.location.start.index);
+    const paragraphs = c.document.querySelectorAll("p");
+    await rendition.display(c.cfiFromNode(paragraphs[Math.floor(paragraphs.length / 2)]));
+    """, arguments: [:], in: nil, contentWorld: .page)
+  try await Task.sleep(for: .milliseconds(500))
+  func scrollMetrics() async throws -> [Double] {
+    try #require(try await view.evaluateJavaScript("""
+      [rendition.manager.container.scrollTop, rendition.manager.container.clientHeight,
+       parseFloat(getComputedStyle(rendition.manager.visible()[0].contents.document.body).lineHeight)]
+      """) as? [Double])
+  }
+  for (forward, forwardCode, backward, backwardCode) in pairs {
+    let before = try await scrollMetrics()
+    try await press(forward, forwardCode)
+    let after = try await scrollMetrics()
+    #expect(abs(after[0] - before[0] - before[1] + before[2]) < 3)
+    try await press(backward, backwardCode)
+    let returned = try await scrollMetrics()
+    #expect(abs(returned[0] - before[0]) < 2)
+  }
+  defaults.set(true, forKey: "epubPaginated")
+  try await Task.sleep(for: .milliseconds(700))
+  try await press(.rightArrow, 124)
   let ahead = try #require(reader.position)
   let session = ReadingSession(readers: [], libraries: app.libraryWindows, frontToBack: [window])
   reader.flushPosition()
