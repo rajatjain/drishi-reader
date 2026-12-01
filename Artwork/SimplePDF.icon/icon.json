@@ -1,0 +1,17 @@
+{
+  "fill": { "solid": "extended-srgb:0.04,0.28,0.88,1.0" },
+  "groups": [
+    {
+      "name": "Cobalt",
+      "layers": [{ "name": "Cobalt", "image-name": "Cobalt.svg" }],
+      "translucency": { "enabled": false, "value": 0 }
+    },
+    {
+      "name": "Open book",
+      "layers": [{ "name": "Book", "image-name": "Book.png" }],
+      "shadow": { "kind": "neutral", "opacity": 0.16 },
+      "translucency": { "enabled": false, "value": 0 }
+    }
+  ],
+  "supported-platforms": { "squares": "shared" }
+}

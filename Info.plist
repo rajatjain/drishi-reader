@@ -2,7 +2,7 @@
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>app.simplepdf.reader</string>
 <key>CFBundleName</key><string>SimplePDF</string>
-<key>CFBundleIconFile</key><string>SimplePDF</string>
+<key>CFBundleIconFile</key><string>CobaltSpread</string>
 <key>CFBundleExecutable</key><string>SimplePDF</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>

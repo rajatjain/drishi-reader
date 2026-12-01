@@ -76,7 +76,7 @@ Large direct uploads and full-file fallbacks from delta mode stay queued on the 
 
 Each device owns a versioned JSON record per Drive file in Google's private app-data folder. The record contains `version`, `document` (Drive file ID), `device` (installation ID), and `position`. Position stores a zero-based page index, a page fingerprint, x and y fractions in unrotated PDF crop-box coordinates, and `readAt` in Unix seconds. The largest reading timestamp wins independently of upload time, subject to device clock accuracy. Both client platforms must use OAuth clients from the same Google Cloud project for shared app data. Local-only documents have no Drive record.
 
-The Cobalt Spread icon artwork and shared light/dark palettes live in `Sources/SimplePDF/Resources`. Android can reuse those resources and the record format.
+The Cobalt Spread icon has separate cobalt and book layers in `Artwork/SimplePDF.icon`. The build renders a Mac-grid ICNS and compiles the layered asset when Xcode’s icon tools are available. The portable PNG and shared light/dark palettes live in `Sources/SimplePDF/Resources`.
 
 Cobalt Spread is the Finder and default Dock icon. The empty Recents screen shows the same artwork. In Settings → Appearance, **Match Dock icon to app palette** tints the running Dock icon for Ink & Paper, Eucalyptus, or Apricot. Blue and System use the original cobalt artwork in both Regular and Liquid Glass.
 

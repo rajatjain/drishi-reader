@@ -3,9 +3,34 @@ import Foundation
 import ImageIO
 
 let args = CommandLine.arguments
-guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, nil) else {
-  fatalError("Cannot open the icon artwork")
+let package = URL(fileURLWithPath: args[1])
+struct Icon: Decodable {
+  struct Group: Decodable { let layers: [Layer] }
+  struct Layer: Decodable {
+    let imageName: String
+    enum CodingKeys: String, CodingKey { case imageName = "image-name" }
+  }
+  let groups: [Group]
 }
+let icon = try JSONDecoder().decode(Icon.self, from: Data(contentsOf: package.appendingPathComponent("icon.json")))
+// Legacy ICNS files carry their own mask. Use the Mac grid exactly once,
+// with every layer drawn into the same tile (including its outermost pixels).
+let master = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8,
+  samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+let tile = NSRect(x: 100, y: 100, width: 824, height: 824)
+NSGraphicsContext.saveGraphicsState()
+NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: master)
+NSGraphicsContext.current?.imageInterpolation = .high
+NSBezierPath(roundedRect: tile, xRadius: 185.4, yRadius: 185.4).addClip()
+for layer in icon.groups.flatMap(\.layers) {
+  let url = package.appendingPathComponent("Assets").appendingPathComponent(layer.imageName)
+  guard let image = NSImage(contentsOf: url) else { fatalError("Cannot open icon layer: " + url.path) }
+  image.draw(in: tile)
+}
+NSGraphicsContext.restoreGraphicsState()
+let png = master.representation(using: .png, properties: [:])!
+if args.count > 3 { try png.write(to: URL(fileURLWithPath: args[3]), options: .atomic) }
+let source = CGImageSourceCreateWithData(png as CFData, nil)!
 let destination = URL(fileURLWithPath: args[2])
 func chunk(_ code: String, _ payload: Data) -> Data {
   var size = UInt32(payload.count + 8).bigEndian

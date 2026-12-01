@@ -41,9 +41,10 @@ import UniformTypeIdentifiers
     }
     readers.forEach { $0.applyAppearance() }
     let name = defaults.bool(forKey: "matchDockPalette") ? defaults.string(forKey: "palette") ?? "system" : "system"
-    if name != iconName, let image = DockArtwork.image(palette: name) {
-      NSApp.applicationIconImage = image
-      iconName = name
+    let tint = ["ink", "eucalyptus", "apricot"].contains(name) ? name : nil
+    if tint != iconName {
+      NSApp.applicationIconImage = tint.flatMap { DockArtwork.image(palette: $0) }
+      iconName = tint
     }
   }
   func application(_ sender: NSApplication, open urls: [URL]) { urls.forEach { open($0) } }
