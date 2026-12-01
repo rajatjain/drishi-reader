@@ -45,7 +45,7 @@ struct ReadingSession: Codable {
                      revision: reader.renderRevision, readAt: reader.entry.position?.readAt)
         }
         if let epub = (tab as? WorkspaceWindow)?.epub {
-          return Tab(path: epub.url.path, epubAppearance: epub.appearanceTab, sidebarHidden: epub.sidebarHidden)
+          return Tab(path: epub.url.path, epubAppearance: epub.appearanceTab, sidebarHidden: epub.sidebarHidden, sidebarWidth: epub.sidebarWidth)
         }
         if let pending = (tab as? WorkspaceWindow)?.pendingTab { return pending }
         return Tab(shelf: (tab as? WorkspaceWindow)?.libraryPage?.shelf?.rawValue)

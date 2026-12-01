@@ -21,6 +21,24 @@ struct EPUBPosition: Codable {
   static let shell = Bundle.module.url(forResource: "reader", withExtension: "html", subdirectory: "Resources/EPUB")
   @Published var appearanceTab = false
   @Published var sidebarHidden = false
+  static let sidebarWidths: ClosedRange<CGFloat> = 180...340
+  @Published private(set) var sidebarWidth: CGFloat = 216
+
+  func restoreSidebarWidth(_ sessionWidth: CGFloat?) {
+    // Older sessions recorded the split view's automatic expansion, up to 500 points.
+    let saved = defaults.object(forKey: "epubSidebarWidth") as? Double
+    let width = sessionWidth.flatMap { Self.sidebarWidths.contains($0) ? $0 : nil } ?? saved ?? 216
+    sidebarWidth = min(max(width, Self.sidebarWidths.lowerBound), Self.sidebarWidths.upperBound)
+  }
+  func resizeSidebar(to width: CGFloat) {
+    sidebarWidth = min(max(width, Self.sidebarWidths.lowerBound), Self.sidebarWidths.upperBound)
+    defaults.set(sidebarWidth, forKey: "epubSidebarWidth")
+  }
+  @Published var atStart = true
+  @Published var atEnd = true
+  @Published var pageLabel: String?
+  @objc func nextScreen() { call("turn", 1) }
+  @objc func previousScreen() { call("turn", -1) }
   @Published var showFind = false
   @Published var chapters: [String] = []
   @Published var position: EPUBPosition?
@@ -86,11 +104,21 @@ struct EPUBPosition: Codable {
       if entry.epubPosition?.revision != revision { entry.epubPosition = nil }
       needsSave = true
       flushPosition()
+      if let view = webView as? EPUBWebView, let width = data["width"] as? CGFloat,
+         let height = data["height"] as? CGFloat, view.bounds.size != NSSize(width: width, height: height) {
+        view.scheduleResize()
+      }
       call("theme", settings)
       call("setFitPage", paginated)
     case "position":
       guard let revision, let cfi = data["cfi"] as? String, let chapter = data["chapter"] as? Int,
             let progress = data["progress"] as? Double, progress.isFinite else { return }
+      atStart = data["atStart"] as? Bool ?? false
+      atEnd = data["atEnd"] as? Bool ?? false
+      if data["chapterPages"] as? Bool == true, let page = data["displayPage"] as? Int,
+         let total = data["displayTotal"] as? Int, page > 0, total >= page {
+        pageLabel = "Chapter \(chapter + 1) · Page \(page) of \(total)"
+      } else { pageLabel = nil }
       position = EPUBPosition(cfi: cfi, revision: revision, chapter: chapter,
                               progress: min(1, max(0, progress)), readAt: Date().timeIntervalSince1970)
       if remember {
@@ -124,6 +152,7 @@ struct EPUBPosition: Codable {
     flushPosition()
     webView?.configuration.userContentController.removeScriptMessageHandler(forName: "reader")
     webView?.navigationDelegate = nil
+    (webView as? EPUBWebView)?.cancelResize()
     webView?.stopLoading()
     webView = nil
   }
@@ -147,13 +176,70 @@ struct EPUBPosition: Codable {
   }
 }
 
+private final class EPUBWebView: WKWebView {
+  weak var reader: EPUBReader?
+  private var requestedSize: NSSize?
+  private var resizeTask: Task<Void, Never>?
+
+  override func setFrameSize(_ newSize: NSSize) {
+    let previous = bounds.size
+    super.setFrameSize(newSize)
+    if previous != bounds.size { scheduleResize() }
+  }
+
+  func cancelResize() {
+    resizeTask?.cancel()
+    requestedSize = nil
+  }
+
+  func scheduleResize() {
+    guard let reader, !reader.chapters.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
+    requestedSize = bounds.size
+    guard resizeTask == nil else { return }
+    resizeTask = Task {
+      defer { resizeTask = nil }
+      // Coalesce layout passes before touching the chapter frames.
+      do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+      let config = WKSnapshotConfiguration()
+      config.afterScreenUpdates = false
+      let image = try? await takeSnapshot(configuration: config)
+      guard !Task.isCancelled else { return }
+      let cover = NSImageView(frame: bounds)
+      if let image {
+        cover.image = image
+        cover.imageScaling = .scaleNone
+        cover.imageAlignment = .alignTopLeft
+        cover.autoresizingMask = [.width, .height]
+        cover.wantsLayer = true
+        let paper = reader.settings["background"] as? String ?? "#fffefa"
+        cover.layer?.backgroundColor = color(paper).cgColor
+        cover.identifier = .init("EPUBReflowSnapshot")
+        addSubview(cover, positioned: .above, relativeTo: nil)
+      }
+      defer { cover.removeFromSuperview() }
+      // Keep the original passage on screen through consecutive live-resize events.
+      while let size = requestedSize, !Task.isCancelled {
+        requestedSize = nil
+        do {
+          _ = try await callAsyncJavaScript("await resizeToViewport(width, height); return null",
+            arguments: ["width": size.width, "height": size.height], in: nil, contentWorld: .page)
+        } catch {
+          if !Task.isCancelled { reader.error = error.localizedDescription }
+          return
+        }
+      }
+    }
+  }
+}
+
 struct EPUBCanvas: NSViewRepresentable {
   let reader: EPUBReader
   func makeNSView(context: Context) -> WKWebView {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.userContentController.add(reader, name: "reader")
-    let view = WKWebView(frame: .zero, configuration: config)
+    let view = EPUBWebView(frame: .zero, configuration: config)
+    view.reader = reader
     reader.webView = view
     view.navigationDelegate = reader
     if let shell = EPUBReader.shell {

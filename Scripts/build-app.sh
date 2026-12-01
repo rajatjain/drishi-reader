@@ -1,6 +1,14 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+signing_identity="-"
+if [ -f .signing-identity ]; then
+    signing_identity=$(cat .signing-identity)
+    if [ -z "$signing_identity" ] || [ "$signing_identity" = "-" ]; then
+        echo "Set .signing-identity to the name or fingerprint of your code-signing certificate." >&2
+        exit 1
+    fi
+fi
 export MACOSX_DEPLOYMENT_TARGET=14.0
 cargo build --locked --release --manifest-path Core/Cargo.toml
 swift build -c release
@@ -27,7 +35,7 @@ if [ -n "${GOOGLE_DESKTOP_CONFIG:-}" ]; then
 elif [ -f dist/SimplePDF.app/Contents/Resources/google-desktop.json ]; then
     cp dist/SimplePDF.app/Contents/Resources/google-desktop.json "$app/Contents/Resources/"
 fi
-codesign --force --sign - "$app"
+codesign --force --sign "$signing_identity" "$app"
 codesign --verify --deep --strict "$app"
 swift Scripts/publish-app.swift "$app" dist/SimplePDF.app
 

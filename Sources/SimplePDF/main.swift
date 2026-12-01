@@ -40,6 +40,7 @@ import UniformTypeIdentifiers
     default: NSApp.appearance = nil
     }
     readers.forEach { $0.applyAppearance() }
+    libraryWindows.forEach { ($0.toolbar as? WorkspaceToolbar)?.applyStyle() }
     let name = defaults.bool(forKey: "matchDockPalette") ? defaults.string(forKey: "palette") ?? "system" : "system"
     let tint = ["ink", "eucalyptus", "apricot"].contains(name) ? name : nil
     if tint != iconName {
@@ -152,6 +153,7 @@ import UniformTypeIdentifiers
         let store = window.pendingStore ?? window.libraryPage?.store ?? .shared
         let epub = EPUBReader(url: url.standardizedFileURL, store: store)
         epub.appearanceTab = sessionTab?.epubAppearance ?? false
+        epub.restoreSidebarWidth(sessionTab?.sidebarWidth)
         epub.sidebarHidden = sessionTab?.sidebarHidden ?? false
         window.cancelPendingLoad()
         window.pendingTab = nil
@@ -165,6 +167,7 @@ import UniformTypeIdentifiers
         let host = EPUBHostingController(rootView: EPUBReadingView(reader: epub))
         host.sizingOptions = [.minSize]
         window.contentViewController = host
+        _ = WorkspaceToolbar(in: window)
         window.setFrame(frame, display: true)
         window.makeKeyAndOrderFront(nil)
         return
@@ -274,6 +277,7 @@ import UniformTypeIdentifiers
       let host = NSHostingController(rootView: LibraryView(page: page).frame(minWidth: 680, minHeight: 420))
       host.sizingOptions = [.minSize]
       w.contentViewController = host
+      _ = WorkspaceToolbar(in: w)
     }
     w.setContentSize(NSSize(width: 940, height: 630))
     w.delegate = self

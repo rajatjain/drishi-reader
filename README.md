@@ -11,7 +11,9 @@ Scripts/build-app.sh
 open "$HOME/Applications/SimplePDF.app"
 ```
 
-The script creates an ad-hoc-signed app for the build machine’s architecture and installs it in `~/Applications`. Run the regression suite with `Scripts/test.sh`. Its loopback network tests use Python 3, Node.js, and curl. For independent reader checks, run `python3 Scripts/verify-pdf.py` with PyMuPDF, qpdf, and Poppler installed.
+The script installs the app in `~/Applications`. To retain a consistent signing identity across installs, put your code-signing certificate name or fingerprint on one line in `.signing-identity` at the repository root. Git ignores this machine-local file. With no file, builds use ad-hoc signing. If a configured certificate is unavailable, signing fails before the installer replaces the app.
+
+Run the regression suite with `Scripts/test.sh`. Its loopback network tests use Python 3, Node.js, and curl. For independent reader checks, run `python3 Scripts/verify-pdf.py` with PyMuPDF, qpdf, and Poppler installed.
 
 ## Local EPUB reading
 
@@ -21,7 +23,7 @@ Open a local EPUB from Finder, Open File (⌘O), or Recents. EPUB and PDF docume
 
 - Launching SimplePDF restores the previous windows, selected tabs, and saved reading positions. Files that have moved or become unavailable are skipped.
 - Restored tabs load their PDF when selected. A matching saved page preview can appear while the live reader opens. The Pages sidebar renders visible thumbnails on demand. Missing, damaged, and older-format thumbnails rebuild automatically from the saved PDF. SimplePDF keeps up to 128 MiB of renders in its local cache and skips disk caching for encrypted documents and unsaved edits.
-- **⌘T** opens Recents in a new tab. **⌘N** opens Recents in a separate window. **Resume** and **⌘O** open the document in the current Recents tab. From a reader, **⌘O** opens another document alongside it. Opening a PDF that is already open focuses its existing tab. **⌘L** shows the library.
+- **⌘T** opens Recents in a new tab. **⌘N** opens Recents in a separate window. Clicking a cover or list row opens the document in the current Recents tab. Recents groups PDFs and EPUBs in both views. **Open File… (⌘O)** also uses the current Recents tab. From a reader, **⌘O** opens another document alongside it. Opening a PDF that is already open focuses its existing tab. **⌘L** shows the library.
 - Hover near the bottom center of the reading pane for navigation and zoom. The chevrons and Left/Right keys turn pages. In Fit Page, Page Up and Page Down fit the whole destination page. Up/Down scroll in continuous view and turn pages in single-page view. The View menu also offers reading history. Press **⌘G**, type a page number, and press Return to jump. **View → Fit Page (⌘1)** keeps the whole page fitted as the window resizes and shows its current zoom in the toolbar. **View → Actual Size (⌘2)** selects a fixed 100% zoom. Under **Settings → View**, choose **Always show** to keep the toolbar visible. **⌘F** searches the document.
 - Select text and click **Highlight**, **Underline**, or **Strikethrough** to apply a mark. The dot beside each tool shows its remembered color. Click the dot to change that tool’s color while keeping the text selected. Choose a preset or use the multicolor dot for a custom color. Clicking an existing mark lets you recolor it, change its type, edit its comment, or delete it. Recoloring a mark also sets the default for that tool across documents and relaunches.
 - Use **Add Text** or **Add Image**, drag the new object to move it, and drag its lower-right handle to resize it. Double-click added text to edit it.

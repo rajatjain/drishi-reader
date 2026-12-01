@@ -1,5 +1,6 @@
 import AppKit
 import PDFKit
+import SwiftUI
 
 /// The tracking area belongs to the pane so it remains active while the controls are hidden.
 final class ReadingPane: NSView, NSTextFieldDelegate {
@@ -7,7 +8,10 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
   unowned let reader: Reader
   private let stack = NSStackView()
   lazy var controls = ReaderToolbarSurface(content: stack)
-  lazy var showSidebarControl = ReaderToolbarSurface(content: reader.sidebarButton(show: true), inset: 3)
+  private var findHost: NSHostingView<DocumentFindBar>?
+  private var canvasTop: NSLayoutConstraint!
+  private var results: [PDFSelection] = []
+  private var resultIndex = 0
   let pageField = NSTextField()
   let total = NSTextField(labelWithString: "")
   let zoom = NSButton()
@@ -30,8 +34,6 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
     let canvas = reader.canvas
     addSubview(canvas)
     addSubview(controls)
-    addSubview(showSidebarControl)
-    showSidebarControl.isHidden = true
     controls.setAccessibilityLabel("Reading controls")
 
     func button(_ symbol: String, _ label: String, _ action: Selector, using b: NSButton = NSButton()) -> NSButton {
@@ -86,12 +88,11 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
     stack.spacing = ReaderToolbarSurface.spacing
     items.forEach(stack.addArrangedSubview)
     controls.measure()
-    for v in [canvas, controls, showSidebarControl] { v.translatesAutoresizingMaskIntoConstraints = false }
+    for v in [canvas, controls] { v.translatesAutoresizingMaskIntoConstraints = false }
+    canvasTop = canvas.topAnchor.constraint(equalTo: topAnchor)
     NSLayoutConstraint.activate([
-      showSidebarControl.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-      showSidebarControl.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 8),
       canvas.leadingAnchor.constraint(equalTo: leadingAnchor), canvas.trailingAnchor.constraint(equalTo: trailingAnchor),
-      canvas.topAnchor.constraint(equalTo: topAnchor), canvas.bottomAnchor.constraint(equalTo: bottomAnchor),
+      canvasTop, canvas.bottomAnchor.constraint(equalTo: bottomAnchor),
       controls.centerXAnchor.constraint(equalTo: centerXAnchor), controls.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
       controls.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 4),
     ])
@@ -99,9 +100,47 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
   required init?(coder: NSCoder) { fatalError() }
 
   func containsControl(at windowPoint: CGPoint) -> Bool {
-    [controls, showSidebarControl].contains {
-      !$0.isHidden && $0.bounds.contains($0.convert(windowPoint, from: nil))
-    }
+    !controls.isHidden && controls.bounds.contains(controls.convert(windowPoint, from: nil))
+  }
+
+  func openFind() {
+    if findHost != nil { closeFind() }
+    let host = NSHostingView(rootView: findBar(result: ""))
+    findHost = host
+    host.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(host)
+    canvasTop.isActive = false
+    NSLayoutConstraint.activate([
+      host.leadingAnchor.constraint(equalTo: leadingAnchor), host.trailingAnchor.constraint(equalTo: trailingAnchor),
+      host.topAnchor.constraint(equalTo: topAnchor), reader.canvas.topAnchor.constraint(equalTo: host.bottomAnchor)
+    ])
+  }
+  func closeFind() {
+    guard let findHost else { return }
+    findHost.removeFromSuperview()
+    self.findHost = nil
+    results = []
+    canvasTop.isActive = true
+    window?.makeFirstResponder(reader.canvas)
+  }
+  private func findBar(result: String) -> DocumentFindBar {
+    DocumentFindBar(result: result, search: { [weak self] query in
+      guard let self else { return }
+      results = query.isEmpty ? [] : reader.pdf.findString(query, withOptions: .caseInsensitive)
+      resultIndex = 0
+      if results.isEmpty { findHost?.rootView = findBar(result: query.isEmpty ? "" : "No matches") }
+      else { showResult() }
+    }, step: { [weak self] delta in
+      guard let self, !results.isEmpty else { return }
+      resultIndex = (resultIndex + delta + results.count) % results.count
+      showResult()
+    }, close: { [weak self] in self?.closeFind() })
+  }
+  private func showResult() {
+    let selection = results[resultIndex]
+    reader.canvas.setCurrentSelection(selection, animate: true)
+    reader.visit { reader.canvas.go(to: selection) }
+    findHost?.rootView = findBar(result: "\(resultIndex + 1) of \(results.count)")
   }
 
   func refresh() {

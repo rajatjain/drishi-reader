@@ -52,7 +52,8 @@ enum DockArtwork {
     } ?? false
     if ready != changed {
       ready = changed
-      for reader in App.shared.readers { reader.updateRestartItem() }
+      let windows = App.shared.readers.compactMap(\.window) + App.shared.libraryWindows
+      for window in windows { (window.toolbar as? WorkspaceToolbar)?.showUpdate(changed) }
     }
   }
   func start() {

@@ -4,7 +4,7 @@ import SwiftUI
 import QuartzCore
 import UniformTypeIdentifiers
 
-final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation {
+final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   let store: Store
   let url: URL, identity = UUID().uuidString
   var pdf: PDFDocument
@@ -118,7 +118,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     switcher.target = self
     switcher.action = #selector(toggleMode)
     switcher.selectedSegment = sidebar.bookmarks ? 1 : 0
-    let side = sidebar.pane(switcher: switcher, toggle: sidebarButton(show: false))
+    let side = sidebar.pane(switcher: switcher)
     split.isVertical = true
     split.dividerStyle = .thin
     split.addArrangedSubview(side)
@@ -128,16 +128,9 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     w.makeFirstResponder(canvas)
     split.setPosition(sessionTab?.sidebarWidth ?? 228, ofDividerAt: 0)
     side.isHidden = sessionTab?.sidebarHidden == true
-    readingPane.showSidebarControl.isHidden = !side.isHidden
     split.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
-    let bar = NSToolbar(identifier: openingEntry.driveID == nil ? "LocalReader" : "DriveReader")
-    bar.delegate = self
-    bar.displayMode = .iconOnly
-    w.titleVisibility = .hidden
     documentTitle.stringValue = record.name
-    documentTitle.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-    documentTitle.lineBreakMode = .byTruncatingTail
-    w.toolbar = bar
+    _ = WorkspaceToolbar(in: w, title: documentTitle, status: openingEntry.driveID == nil ? nil : cloudLabel)
     applyAppearance()
     NotificationCenter.default.addObserver(
       self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: canvas)
@@ -200,6 +193,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     restoring = true
     readingWork?.cancel()
     canvas.chosen = nil
+    readingPane.closeFind()
     pdf = doc
     sidebar.collapsed.removeAll()
     canvas.display(doc)
@@ -323,12 +317,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     readingPane.controls.applyAppearance()
     sidebar.headerSurface?.applyAppearance()
     sidebar.footerSurface?.applyAppearance()
-    readingPane.showSidebarControl.applyAppearance()
     markupPalette.surface?.applyAppearance()
-    window?.toolbarStyle = regular ? .expanded : .unified
-    for item in window?.toolbar?.items ?? [] {
-      if #available(macOS 26, *) { item.isBordered = !regular && item.view == nil }
-    }
+    (window?.toolbar as? WorkspaceToolbar)?.applyStyle()
     let dark = window?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     let p = palettes[defaults.string(forKey: "palette") ?? "system"]
     let sidebarColor = p.map { color($0.sidebar[dark ? 1 : 0]) }
@@ -510,22 +500,9 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     sidebar.showBookmarks(switcher.selectedSegment == 1)
     pageChanged()
   }
-  func sidebarButton(show: Bool) -> NSButton {
-    let label = show ? "Show Sidebar" : "Hide Sidebar"
-    let button = NSButton()
-    button.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: label)
-    button.imagePosition = .imageOnly
-    button.toolTip = label
-    button.setAccessibilityLabel(label)
-    ReaderToolbarSurface.style(button)
-    button.target = self
-    button.action = #selector(toggleSidebar)
-    return button
-  }
   @objc func toggleSidebar() {
     let v = split.arrangedSubviews[0]
     v.isHidden.toggle()
-    readingPane.showSidebarControl.isHidden = !v.isHidden
     split.adjustSubviews()
     if v.isHidden { window?.makeFirstResponder(canvas) }
     sidebar.scheduleThumbnails()
@@ -665,16 +642,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
     readingPane.refresh()
   }
   @objc func findText() {
-    guard let text = ask("Find in PDF") else { return }
-    if let match = pdf.findString(
-      text, fromSelection: canvas.currentSelection, withOptions: .caseInsensitive)
-      ?? pdf.findString(text, fromSelection: nil, withOptions: .caseInsensitive)
-    {
-      canvas.setCurrentSelection(match, animate: true)
-      visit { canvas.go(to: match) }
-    } else {
-      NSSound.beep()
-    }
+    readingPane.openFind()
   }
   @objc func highlight() { mark(.highlight) }
   @objc func underline() { mark(.underline) }
@@ -762,54 +730,5 @@ final class Reader: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSM
       let id = a.value(forAnnotationKey: objectID) as? String
     else { return }
     perform([["kind": "remove", "page": pdf.index(for: page), "id": id]])
-  }
-  func updateRestartItem() {
-    guard let bar = window?.toolbar else { return }
-    let id = NSToolbarItem.Identifier("restart")
-    if let index = bar.items.firstIndex(where: { $0.itemIdentifier == id }) {
-      if !App.shared.update.ready { bar.removeItem(at: index) }
-    } else if App.shared.update.ready {
-      bar.insertItem(withItemIdentifier: id, at: bar.items.count)
-    }
-  }
-  private var readerToolbarItems: [NSToolbarItem.Identifier] {
-    var items: [NSToolbarItem.Identifier] = [.init("documentTitle"), .flexibleSpace]
-    if openingEntry.driveID != nil { items.append(.init("status")) }
-    return items
-  }
-  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    readerToolbarItems + [.init("restart")]
-  }
-  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    readerToolbarItems + (App.shared.update.ready ? [.init("restart")] : [])
-  }
-  func toolbar(
-    _ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
-    willBeInsertedIntoToolbar flag: Bool
-  ) -> NSToolbarItem? {
-    let t = NSToolbarItem(itemIdentifier: id)
-    t.target = self
-    if id.rawValue == "documentTitle" {
-      t.view = documentTitle
-      t.label = "Document title"
-      t.visibilityPriority = .high
-      return t
-    }
-    if id.rawValue == "restart" {
-      let chip = NSHostingView(rootView: UpdateChip())
-      chip.frame.size = chip.fittingSize
-      t.view = chip
-      t.label = "Update ready"
-      t.visibilityPriority = .high
-      return t
-    }
-    if id.rawValue == "status" {
-      guard openingEntry.driveID != nil else { return nil }
-      t.view = cloudLabel
-      t.label = "Sync Status"
-      cloudLabel.font = InterfaceFont.secondary
-      return t
-    }
-    return nil
   }
 }

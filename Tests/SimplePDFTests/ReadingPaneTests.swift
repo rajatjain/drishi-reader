@@ -86,9 +86,9 @@ import Testing
     readers.append(try Reader(url: url, store: store))
   }
   for (index, reader) in readers.enumerated() {
-    let bar = try #require(reader.window?.toolbar)
+    let bar = try #require(reader.window?.toolbar as? WorkspaceToolbar)
     let status = NSToolbarItem.Identifier("status")
-    #expect(reader.toolbarAllowedItemIdentifiers(bar).contains(status) == (index == 1))
+    #expect(bar.toolbarAllowedItemIdentifiers(bar).contains(status) == (index == 1))
     let item = bar.items.first { $0.itemIdentifier == status }
     if index == 1 { #expect(item?.view === reader.cloudLabel) }
     else { #expect(item == nil) }
@@ -507,4 +507,70 @@ import Testing
       session = try JSONDecoder().decode(ReadingSession.self, from: JSONEncoder().encode(snapshot))
     }
   }
+}
+
+@MainActor @Test func updateStaysAtTrailingEdgeAcrossWorkspaceTabs() throws {
+  _ = NSApplication.shared
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let store = Store(directory: folder)
+  let library = App.shared.showLibraryTab(in: nil, store: store)
+  defer { library.close() }
+  let epub = App.shared.showLibraryTab(in: library, store: store)
+  defer { epub.close() }
+  let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("Fixtures/river-guide.epub")
+  epub.libraryPage?.open(fixture)
+  let pdfURL = folder.appendingPathComponent("Test.pdf")
+  let pdf = PDFDocument()
+  pdf.insert(PDFPage(), at: 0)
+  try #require(pdf.write(to: pdfURL))
+  let reader = try Reader(url: pdfURL, store: store)
+  defer { reader.close() }
+  var trailingInsets: [CGFloat] = []
+  for window in [library, epub, try #require(reader.window)] {
+    window.makeKeyAndOrderFront(nil)
+    let bar = try #require(window.toolbar as? WorkspaceToolbar)
+    #expect(window.titleVisibility == .hidden)
+    #expect(bar.items.first?.itemIdentifier.rawValue == "documentTitle")
+    #expect(bar.items.dropFirst().first?.itemIdentifier == .flexibleSpace)
+    bar.showUpdate(true)
+    bar.showUpdate(true)
+    window.displayIfNeeded()
+    let chip = try #require(bar.items.last?.view)
+    try #require(chip.window === window)
+    let chipFrame = chip.convert(chip.bounds, to: nil)
+    let inset = window.frame.width - chipFrame.maxX
+    #expect((0...32).contains(inset))
+    trailingInsets.append(inset)
+    #expect(bar.items.last?.itemIdentifier.rawValue == "restart")
+    #expect(bar.items.filter { $0.itemIdentifier.rawValue == "restart" }.count == 1)
+    bar.showUpdate(false)
+    #expect(!bar.items.contains { $0.itemIdentifier.rawValue == "restart" })
+  }
+  #expect((trailingInsets.max() ?? 0) - (trailingInsets.min() ?? 0) <= 2)
+}
+
+@MainActor @Test func pdfFindBarNavigatesMatchesAndCloses() throws {
+  _ = NSApplication.shared
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let store = Store(directory: directory)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let file = directory.appendingPathComponent("Find.pdf")
+  let encoded = try textAppearance("River meets river", size: CGSize(width: 300, height: 400))
+  try #require(Data(base64Encoded: encoded)).write(to: file)
+  let reader = try Reader(url: file, store: store)
+  defer { reader.close() }
+  reader.findText()
+  let host = try #require(reader.readingPane.subviews.compactMap { $0 as? NSHostingView<DocumentFindBar> }.first)
+  host.rootView.search("river")
+  #expect(host.rootView.result == "1 of 2")
+  host.rootView.step(1)
+  #expect(host.rootView.result == "2 of 2")
+  host.rootView.step(1)
+  #expect(host.rootView.result == "1 of 2")
+  host.rootView.search("ocean")
+  #expect(host.rootView.result == "No matches")
+  host.rootView.close()
+  #expect(host.superview == nil)
 }

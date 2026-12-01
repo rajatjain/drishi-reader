@@ -391,20 +391,11 @@ func photoPage(_ image: NSImage, size: CGSize) throws -> PDFPage {
   reader.showWindow(nil)
   reader.finishOpening(tab, position: nil)
   let side = reader.split.arrangedSubviews[0]
-  let show = try #require(reader.readingPane.showSidebarControl.content as? NSButton)
-  let header = try #require(reader.sidebar.headerSurface)
-  let stack = try #require(header.content as? NSStackView)
-  let modes = try #require(stack.arrangedSubviews.first as? NSStackView)
-  let hide = try #require(modes.arrangedSubviews.first as? NSButton)
-  func center(_ button: NSButton) -> CGPoint {
-    window.contentView?.layoutSubtreeIfNeeded()
-    return button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-  }
-  #expect(side.isHidden && !show.isHiddenOrHasHiddenAncestor)
-  #expect(show.toolTip == "Show Sidebar" && hide.toolTip == "Hide Sidebar")
-  #expect(window.toolbar?.items.contains { $0.itemIdentifier.rawValue == "sidebar" } == false)
-  show.performClick(nil)
-  #expect(!side.isHidden && !hide.isHiddenOrHasHiddenAncestor)
+  let toggle = try #require(window.toolbar?.items.first { $0.itemIdentifier.rawValue == "sidebar" })
+  func clickToggle() { _ = NSApp.sendAction(toggle.action!, to: toggle.target, from: toggle) }
+  #expect(side.isHidden)
+  clickToggle()
+  #expect(!side.isHidden)
   let clip = try #require(reader.sidebar.enclosingScrollView?.contentView)
   reader.sidebar.searchField.stringValue = "Chapter"
   reader.sidebar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
@@ -414,11 +405,9 @@ func photoPage(_ image: NSImage, size: CGSize) throws -> PDFPage {
   let selected = try #require(reader.sidebar.node)
   reader.applyAppearance()
   #expect(reader.sidebar.node === selected)
-  let anchor = center(hide)
-  hide.performClick(nil)
-  let hiddenAnchor = center(show)
-  #expect(abs(anchor.x - hiddenAnchor.x) <= 2 && abs(anchor.y - hiddenAnchor.y) <= 2)
-  show.performClick(nil)
+  clickToggle()
+  #expect(side.isHidden)
+  clickToggle()
   window.contentView?.layoutSubtreeIfNeeded()
   #expect(reader.sidebar.searchField.stringValue == "Chapter")
   #expect(reader.sidebar.node === selected)
@@ -426,9 +415,8 @@ func photoPage(_ image: NSImage, size: CGSize) throws -> PDFPage {
   reader.switcher.selectedSegment = 0
   reader.toggleMode()
   #expect(reader.sidebar.searchField.isHidden)
-  #expect(!hide.isHiddenOrHasHiddenAncestor)
-  hide.performClick(nil)
-  #expect(!show.isHiddenOrHasHiddenAncestor)
+  clickToggle()
+  #expect(side.isHidden)
 }
 
 @Test @MainActor func undoAndCancelUnsavedHighlights() throws {

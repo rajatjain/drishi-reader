@@ -1,6 +1,7 @@
 // Adapted from FeedBasket’s EPUB shell. Publisher content stays in sandboxed frames.
 const send = (type, data = {}) => window.webkit.messageHandlers.reader.postMessage({ type, ...data });
 let book, rendition, toc, hits = [], hitIndex = -1, searchGeneration = 0;
+let openingPublication = true;
 let appearance, locationsPending = true, fixedLayout = false;
 function styleChapter(contents) {
     if (fixedLayout || !appearance) return;
@@ -80,7 +81,30 @@ async function openBook(bytes, start, settings, fitPage = false) {
     if (!toc.length) throw Error("This book has no chapters.");
     fixedLayout = book.package.metadata.layout === "pre-paginated";
     book.spine.hooks.content.register(cleanChapter);
-    rendition = book.renderTo("book", { width:"100%", height:"100%", manager:"continuous", spread:"none", flow:fitPage ? "paginated" : "scrolled", allowScriptedContent:false });
+    createRendition(fitPage);
+    await theme(settings);
+    await displayOpeningPage(start || undefined);
+    if (start) {
+        // Loading adjacent sections and applying publisher styles can move the
+        // viewport after the first display, particularly at a chapter boundary.
+        await Promise.all(rendition.getContents().map(c => c.document.fonts.ready));
+        await new Promise(requestAnimationFrame);
+        await rendition.display(start);
+    }
+    openingPublication = false;
+    rendition.reportLocation();
+    send("ready", { chapters:toc.map(t => t.title), fixedLayout, width:rendition.settings.width, height:rendition.settings.height });
+    indexLocations().catch(() => {}).finally(() => {
+        locationsPending = false;
+        rendition.reportLocation();
+    });
+}
+let renditionHooks = [];
+function createRendition(fitPage) {
+    const hooks = book.spine.hooks.content;
+    const existing = new Set(hooks.list());
+    rendition = book.renderTo("book", { width:innerWidth, height:innerHeight, resizeOnOrientationChange:false, manager:fitPage ? "default" : "continuous", spread:"none", flow:fitPage ? "paginated" : "scrolled", allowScriptedContent:false });
+    renditionHooks = hooks.list().filter(hook => !existing.has(hook));
     rendition.hooks.render.register(containOffscreenText);
     rendition.hooks.content.register(contents => {
         styleChapter(contents);
@@ -103,18 +127,64 @@ async function openBook(bytes, start, settings, fitPage = false) {
         const location = total ? book.locations.locationFromCfi(cfi) + 1 : 0;
         const estimate = (index + (displayed.page - 1) / Math.max(1, displayed.total)) / book.spine.length;
         const progress = loc.atEnd ? 1 : total ? book.locations.percentageFromLocation(location - 1) : estimate;
-        send("position", { cfi, chapter, page:index + 1, progress, location, total, locationsPending,
+        if (openingPublication || pendingResizeAnchor) return;
+        send("position", { cfi, chapter, atStart:loc.atStart, atEnd:loc.atEnd, page:index + 1, progress, location, total, locationsPending,
             displayPage:displayed.page, displayTotal:displayed.total,
             chapterPages:toc[chapter].spine === index && !toc[chapter].href.includes("#") &&
                 toc[chapter+1]?.spine !== index });
     });
-    await theme(settings);
-    await displayOpeningPage(start || undefined);
-    send("ready", { chapters:toc.map(t => t.title), fixedLayout });
-    indexLocations().catch(() => {}).finally(() => {
-        locationsPending = false;
+}
+let pendingResizeAnchor;
+function resizeToViewport(width, height) {
+    return inReadingOrder(() => resizeRendition(width, height));
+}
+async function resizeRendition(width, height) {
+    width = Math.round(width);
+    height = Math.round(height);
+    if (!rendition?.manager?.container || width <= 0 || height <= 0) return;
+    if (rendition.settings.width === width && rendition.settings.height === height) return;
+    const anchor = visibleTextAnchor() || rendition.location?.start?.cfi;
+    pendingResizeAnchor = anchor;
+    try {
+        rendition.resize(width, height, anchor);
+        // epub.js recreates the iframe and initially locates the target before
+        // chapter styling completes. Keep the native snapshot until the final paint.
+        await rendition.q.enqueue(async () => {
+            await Promise.all(rendition.getContents().map(c => c.document.fonts.ready));
+            await new Promise(requestAnimationFrame);
+        });
+        if (anchor) await rendition.display(anchor);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    } finally {
+        pendingResizeAnchor = undefined;
         rendition.reportLocation();
-    });
+    }
+}
+
+// A paginated CFI from epub.js can point into the preceding column. Hit-test the
+// first visible line in the chapter iframe, using its own document coordinates.
+function visibleTextAnchor() {
+    const viewport = rendition.manager.container.getBoundingClientRect();
+    for (const c of rendition.getContents()) {
+        const frame = c.window.frameElement.getBoundingClientRect();
+        const left = Math.max(0, viewport.left - frame.left);
+        const right = Math.min(frame.width, viewport.right - frame.left);
+        const top = Math.max(0, viewport.top - frame.top);
+        const bottom = Math.min(frame.height, viewport.bottom - frame.top);
+        if (left >= right || top >= bottom) continue;
+        const rtl = c.window.getComputedStyle(c.document.body).direction === "rtl";
+        for (let y = top + 2; y < bottom; y += 6) {
+            for (let offset = 2; offset < right - left; offset += 12) {
+                const x = rtl ? right - offset : left + offset;
+                const range = c.document.caretRangeFromPoint(x, y);
+                if (range?.startContainer.nodeType !== Node.TEXT_NODE) continue;
+                const rect = range.getBoundingClientRect();
+                if (!rect.height || rect.top < top - 1 || y < rect.top || y > rect.bottom ||
+                    rect.left < left || rect.left >= right || Math.abs(rect.left - x) > 12) continue;
+                return c.cfiFromRange(range);
+            }
+        }
+    }
 }
 // display() finishes before epub.js records the visible location. A resize clears
 // the chapter frames, and epub.js can only restore them once it has that location.
@@ -198,9 +268,33 @@ function containOffscreenText(view) {
     }
     if (hidden.length) view.expand();
 }
+// Changing managers and resizing both rebuild chapter frames. Serialize those
+// operations with page turns so an older display cannot undo the user's input.
+let layoutWork = Promise.resolve();
+function inReadingOrder(action) {
+    const result = layoutWork.then(action);
+    layoutWork = result.catch(() => {});
+    return result;
+}
 function setFitPage(enabled) {
+    return inReadingOrder(() => changeFlow(enabled));
+}
+async function changeFlow(enabled) {
     const flow = enabled ? "paginated" : "scrolled";
-    if (rendition.settings.flow !== flow) rendition.flow(flow);
+    if (rendition.settings.flow === flow) return;
+    const target = visibleTextAnchor() || rendition.location?.start?.cfi;
+    openingPublication = true;
+    try {
+        renditionHooks.forEach(hook => book.spine.hooks.content.deregister(hook));
+        rendition.destroy();
+        createRendition(enabled);
+        await theme(appearance);
+        await displayOpeningPage(target);
+        if (target) await rendition.display(target);
+    } finally {
+        openingPublication = false;
+        rendition.reportLocation();
+    }
 }
 
 // A trackpad sends many wheel events per gesture, including its momentum tail.
@@ -229,8 +323,8 @@ function keyNavigation(event) {
     }
 }
 document.addEventListener("keydown", keyNavigation);
-function turn(delta) { return delta > 0 ? rendition.next() : rendition.prev(); }
-function goChapter(i) { return rendition.display(toc[i].href); }
+function turn(delta) { return inReadingOrder(() => delta > 0 ? rendition.next() : rendition.prev()); }
+function goChapter(i) { return inReadingOrder(() => rendition.display(toc[i].href)); }
 async function findText(query) {
     const generation = ++searchGeneration;
     hits = []; hitIndex = -1;

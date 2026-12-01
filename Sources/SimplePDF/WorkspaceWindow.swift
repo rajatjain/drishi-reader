@@ -36,6 +36,15 @@ final class WorkspaceWindow: NSWindow {
   }
 
   override func sendEvent(_ event: NSEvent) {
+    // The sidebar or window can still own focus after choosing Paginate. Route
+    // unmodified reading arrows here while leaving text and native controls editable.
+    if event.type == .keyDown, let epub, epub.paginated, !epub.chapters.isEmpty,
+       event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+       !(firstResponder is NSText), !(firstResponder is NSControl && !(firstResponder is NSTableView)),
+       let key = event.specialKey, key == .leftArrow || key == .rightArrow {
+      epub.call("turn", key == .leftArrow ? -1 : 1)
+      return
+    }
     super.sendEvent(event)
     // PDFKit also tracks the document under the floating controls. Resolve its cursor
     // updates after dispatch, and leave all positions outside the palette to AppKit.
@@ -51,6 +60,8 @@ final class WorkspaceWindow: NSWindow {
 @MainActor final class LibraryPage: ObservableObject {
   let store: Store
   weak var window: WorkspaceWindow?
+  @Published var sidebarHidden = false
+  @Published var search = ""
   @Published var shelf: Shelf?
   @Published private(set) var opening: URL?
 

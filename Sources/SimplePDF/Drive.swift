@@ -202,7 +202,7 @@ struct SyncState: Codable {
     }
     return bytes
   }
-  var opening = Set<String>()
+  @Published private(set) var opening = Set<String>()
   func open(_ f: DriveFile, from page: LibraryPage? = nil) {
     func show(_ url: URL) {
       if let page { page.open(url) } else { App.shared.open(url) }

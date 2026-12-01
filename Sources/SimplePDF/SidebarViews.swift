@@ -103,7 +103,7 @@ private final class SidebarPane: NSVisualEffectView {
 }
 
 extension Sidebar {
-  func pane(switcher: NSSegmentedControl, toggle: NSButton) -> NSView {
+  func pane(switcher: NSSegmentedControl) -> NSView {
     let pane = SidebarPane()
     pane.material = .sidebar
     pane.blendingMode = .behindWindow
@@ -132,7 +132,7 @@ extension Sidebar {
 
     switcher.font = InterfaceFont.action
     switcher.segmentDistribution = .fillEqually
-    let modes = NSStackView(views: [toggle, switcher])
+    let modes = NSStackView(views: [switcher])
     modes.spacing = 4
     switcher.setContentHuggingPriority(.defaultLow, for: .horizontal)
     let header = NSStackView(views: [modes, searchField])

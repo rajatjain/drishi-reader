@@ -24,9 +24,11 @@ struct FileRow: Identifiable {
   var position: Position? = nil
   var epubPosition: EPUBPosition? = nil
   var openStatus: String? = nil
+  var cachedPath: String? = nil
   let action: () -> Void
 }
 private struct DriveSignIn: View {
+  var inLibrary = false
   let configured = Login.bundledClientURL != nil
   var body: some View {
     VStack(spacing: 10) {
@@ -37,7 +39,7 @@ private struct DriveSignIn: View {
         .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 350)
       if configured {
         Button("Sign in with Google…") { Drive.shared.signIn() }.font(Font(InterfaceFont.action)).buttonStyle(.borderedProminent)
-      } else {
+      } else if !inLibrary {
         Button("Open File…") { App.shared.pick() }.font(Font(InterfaceFont.action))
       }
     }.font(Font(InterfaceFont.body)).padding()
@@ -45,13 +47,13 @@ private struct DriveSignIn: View {
 }
 
 struct LibraryView: View {
-  @ObservedObject private var update = App.shared.update
   @ObservedObject var page: LibraryPage
   @ObservedObject private var model = App.shared.model
   @ObservedObject var drive = Drive.shared
+  @AppStorage("recentsShowsThumbnails") private var showsThumbnails = true
   @AppStorage("material") private var material = "Follow macOS"
-  @ViewState var search = ""
-  @ViewState var selection: String?
+  private var search: String { page.search }
+
   var rows: [FileRow] {
     let entries = page.store.entries()
     let shelf = page.shelf ?? .recent
@@ -65,9 +67,11 @@ struct LibraryView: View {
           }
         }
       return files.map { f in
-        FileRow(
+        let entry = cache.first { $0.driveID == f.id }
+        return FileRow(
           id: f.id, name: f.name, location: "Google Drive",
-          detail: cache.contains { $0.driveID == f.id } ? "Available offline" : "Online only",
+          detail: entry == nil ? "Online only" : "Available offline",
+          position: entry?.position, cachedPath: entry?.path,
           action: { drive.open(f, from: page) })
       }.filter { matches($0.name) }
     }
@@ -77,7 +81,7 @@ struct LibraryView: View {
       let reader = App.shared.readers.first { $0.url.path == e.path }
       return FileRow(
         id: e.path, name: e.name, location: e.driveID == nil ? "Locals" : "Google Drive",
-        detail: (shelf == .recent ? e.lastUsed : e.opened).formatted(date: .abbreviated, time: .shortened),
+        detail: e.opened.formatted(date: .abbreviated, time: .shortened),
         position: e.position, epubPosition: e.epubPosition,
         openStatus: App.shared.libraryWindows.contains(where: { $0.epub?.url.path == e.path }) ? "Open" : reader.map { $0.dirty ? "Unsaved changes" : "Open" },
         action: { page.open(URL(fileURLWithPath: e.path)) })
@@ -85,60 +89,41 @@ struct LibraryView: View {
   }
   func matches(_ s: String) -> Bool { search.isEmpty || s.localizedCaseInsensitiveContains(search) }
   var body: some View {
-    NavigationSplitView {
-      Group {
-        if #available(macOS 26, *), material != "Regular" {
+    HSplitView {
+      if !page.sidebarHidden {
+        ZStack(alignment: .topLeading) {
           navigationList.scrollContentBackground(.hidden)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14))
-            .padding(6)
-        } else {
-          navigationList
-        }
-      }.navigationSplitViewColumnWidth(min: 155, ideal: 180)
-    } detail: {
-      if page.shelf == .drive && drive.credentials == nil {
-        DriveSignIn().frame(maxWidth: .infinity, maxHeight: .infinity)
-          .navigationTitle(Shelf.drive.rawValue)
-      } else if page.shelf == .recent && search.isEmpty && rows.isEmpty {
-        fileList.navigationTitle(Shelf.recent.rawValue)
-      } else {
-        fileList.navigationTitle(page.shelf?.rawValue ?? "Documents")
-          .searchable(text: $search, placement: .toolbar)
-          .toolbar {
-            Button("Open File…", systemImage: "folder") { App.shared.pick() }
-            if page.shelf == .drive {
-              Button("Refresh", systemImage: "arrow.clockwise") {
-                drive.loadFiles()
-                drive.manual()
-              }
-            }
-          }
+            .contentMargins(.top, 42, for: .scrollContent)
+          Text("Library").font(Font(InterfaceFont.action))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(ReaderControlBackground(material: material)).padding(6)
+        }.background(SidebarBackdrop())
+          .frame(minWidth: 155, idealWidth: 228, maxWidth: 400)
       }
+      fileList
     }
-    .toolbar {
-      if update.ready {
-        UpdateChip()
-      }
-    }
+    .onChange(of: page.search) { _, value in (page.window?.toolbar as? WorkspaceToolbar)?.syncSearch(value) }
     .font(Font(InterfaceFont.body))
     .onChange(of: page.shelf) { _, s in
-      selection = nil
-      search = ""
-      page.window?.tab.title = s?.rawValue ?? Shelf.recent.rawValue
+      page.search = ""
+      if let window = page.window, window.libraryPage === page {
+        window.title = s?.rawValue ?? Shelf.recent.rawValue
+        window.tab.title = window.title
+        _ = WorkspaceToolbar(in: window)
+      }
       if s == .drive { drive.loadFiles() }
     }
   }
 
   private var navigationList: some View {
     List(selection: $page.shelf) {
-      Section("Library") {
-        shelf(.recent)
-      }
+      shelf(.recent)
       Section("Locations") {
         shelf(.local)
         shelf(.drive)
       }
-    }
+    }.listStyle(.sidebar)
   }
 
   private var emptyTitle: String {
@@ -149,7 +134,21 @@ struct LibraryView: View {
   private var fileList: some View {
     let rows = self.rows
     return VStack(alignment: .leading, spacing: 0) {
-      if rows.isEmpty {
+      HStack {
+        if page.shelf == .recent {
+          Picker("Recents view", selection: $showsThumbnails) {
+            Text("Thumbnails").tag(true)
+            Text("List").tag(false)
+          }.pickerStyle(.segmented).labelsHidden().fixedSize()
+        }
+        Spacer()
+        Button("Open File…", systemImage: "folder") { App.shared.pick() }
+          .font(Font(InterfaceFont.action))
+      }.padding(.horizontal, 20).padding(.vertical, 10)
+      Divider()
+      if page.shelf == .drive && drive.credentials == nil {
+        DriveSignIn(inLibrary: true).frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if rows.isEmpty {
         ContentUnavailableView {
           if page.shelf == .recent, search.isEmpty, let icon = DockArtwork.original {
             Label {
@@ -167,33 +166,15 @@ struct LibraryView: View {
           }
         } actions: {
           if !search.isEmpty {
-            Button("Clear Search") { search = "" }.font(Font(InterfaceFont.action))
+            Button("Clear Search") { page.search = "" }.font(Font(InterfaceFont.action))
           } else if page.shelf == .drive {
             Button("Refresh") { drive.loadFiles() }.font(Font(InterfaceFont.action))
-          } else {
-            Button("Open File…") { App.shared.pick() }.font(Font(InterfaceFont.action)).buttonStyle(.borderedProminent)
           }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else if page.shelf == .recent, let first = rows.first {
-        RecentDocumentsView(first: first, others: rows.dropFirst(), searching: !search.isEmpty, openingPath: page.opening?.path)
       } else {
-        Table(rows, selection: $selection) {
-          TableColumn("Name") { row in
-            HStack {
-              Label(row.name, systemImage: "doc.richtext")
-              if let status = row.openStatus {
-                Text(status).font(Font(InterfaceFont.secondary)).foregroundStyle(.secondary)
-              }
-            }
-          }
-          TableColumn("Location", value: \.location).width(min: 92, ideal: 110)
-          TableColumn(page.shelf == .drive ? "Status" : "Last opened", value: \.detail).width(
-            min: 105, ideal: 150)
-        }.contextMenu(forSelectionType: String.self) { ids in
-          Button("Open") { ids.forEach { id in rows.first { $0.id == id }?.action() } }
-        } primaryAction: { ids in
-          ids.forEach { id in rows.first { $0.id == id }?.action() }
-        }
+        RecentDocumentsView(rows: rows, shelf: page.shelf ?? .recent,
+          showsThumbnails: page.shelf == .recent && showsThumbnails, searching: !search.isEmpty,
+          openingPath: page.opening?.path, downloading: drive.opening)
       }
       if page.shelf == .drive {
         Divider()
@@ -247,13 +228,13 @@ struct SettingsView: View {
           .secondary)
       }.tabItem { Label("Appearance", systemImage: "circle.lefthalf.filled") }
       Form {
-        Picker("Default zoom", selection: $zoom) {
+        Picker("Default PDF zoom", selection: $zoom) {
           ForEach(["Fit page", "Actual size"], id: \.self) { Text($0) }
         }
-        Picker("Page layout", selection: $layout) {
+        Picker("PDF page layout", selection: $layout) {
           ForEach(["Continuous scroll", "Single page"], id: \.self) { Text($0) }
         }
-        Picker("Reading toolbar", selection: $alwaysShowToolbar) {
+        Picker("PDF and EPUB reading controls", selection: $alwaysShowToolbar) {
           Text("Automatically hide after 5 seconds").tag(false)
           Text("Always show").tag(true)
         }
