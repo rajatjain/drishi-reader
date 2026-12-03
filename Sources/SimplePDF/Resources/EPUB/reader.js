@@ -16,7 +16,10 @@ function styleChapter(contents) {
     const family = font === "system" ? "system-ui" : CSS.escape(font || "");
     const fontRule = font && font !== "publisher" ? `body, p, li, blockquote, h1, h2, h3, h4, h5, h6 {font-family:${family} !important}` : "";
     const alignRule = ["left","right","center","justify"].includes(alignment) ? `p, li, blockquote {text-align:${alignment} !important}` : "";
-    style.textContent = fontRule + alignRule;
+    // The native viewport supplies the full page margins. Keep the book’s paragraph
+    // indents, block quotations and other spacing within that column.
+    const pageEdges = "html, body {margin-left:0 !important; margin-right:0 !important; padding-left:0 !important; padding-right:0 !important}";
+    style.textContent = pageEdges + fontRule + alignRule;
 }
 async function theme(settings) {
     const previous = appearance;
@@ -112,7 +115,7 @@ let renditionHooks = [];
 function createRendition(fitPage) {
     const hooks = book.spine.hooks.content;
     const existing = new Set(hooks.list());
-    rendition = book.renderTo("book", { width:innerWidth, height:innerHeight, resizeOnOrientationChange:false, manager:fitPage ? "default" : "continuous", spread:"none", flow:fitPage ? "paginated" : "scrolled", allowScriptedContent:false });
+    rendition = book.renderTo("book", { width:innerWidth, height:innerHeight, resizeOnOrientationChange:false, gap:0, manager:fitPage ? "default" : "continuous", spread:"none", flow:fitPage ? "paginated" : "scrolled", allowScriptedContent:false });
     renditionHooks = hooks.list().filter(hook => !existing.has(hook));
     rendition.hooks.render.register(containOffscreenText);
     rendition.hooks.content.register(contents => {

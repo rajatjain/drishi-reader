@@ -50,9 +50,10 @@ struct EPUBReadingView: View {
             .onDisappear { reader.call("clearFind"); reader.matches = "" }
         }
         ZStack {
-          EPUBCanvas(reader: reader)
-            .padding(.horizontal, reader.fixedLayout ? 0 : marginInset)
-            .background(Color(nsColor: color(pageColor)))
+          GeometryReader { pane in
+            EPUBCanvas(reader: reader)
+              .padding(.horizontal, reader.fixedLayout ? 0 : marginInset(for: pane.size.width))
+          }.background(Color(nsColor: color(pageColor)))
           if let error = reader.error {
             ContentUnavailableView("Couldn’t read EPUB", systemImage: "book.closed",
                                    description: Text(error)).background(.background)
@@ -118,12 +119,18 @@ struct EPUBReadingView: View {
     }
   }
 
-  private var marginInset: CGFloat {
+  private func marginInset(for width: CGFloat) -> CGFloat {
+    let fraction: CGFloat
+    let maxColumnInEms: CGFloat
     switch margins {
-    case "Narrow": return 0
-    case "Wide": return 52
-    default: return 20
+    case "Narrow": (fraction, maxColumnInEms) = (0.05, 52)
+    case "Wide": (fraction, maxColumnInEms) = (0.20, 33)
+    default: (fraction, maxColumnInEms) = (0.125, 42)
     }
+    // Ease all three presets together on compact panes, keeping them distinct.
+    let compactScale = 0.45 + 0.55 * min(1, max(0, (width - 360) / 320))
+    let inset = max(width * fraction * compactScale, (width - maxColumnInEms * CGFloat(size)) / 2)
+    return inset.rounded()
   }
 
   private var pageColor: String {

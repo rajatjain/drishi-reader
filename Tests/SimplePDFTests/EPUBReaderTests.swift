@@ -87,10 +87,13 @@ extension EPUBReaderTests {
   try await wait(reader) { reader.position?.chapter == 1 }
   let view = try #require(reader.webView)
   let originalWidth = defaults.object(forKey: WorkspaceSplitView.widthKey)
+  let originalSize = defaults.object(forKey: "epubSize")
+  defaults.set(20, forKey: "epubSize")
   let originalMargins = defaults.object(forKey: "epubMargins")
   let originalPagination = defaults.object(forKey: "epubPaginated")
   defer {
     defaults.set(originalWidth, forKey: WorkspaceSplitView.widthKey)
+    defaults.set(originalSize, forKey: "epubSize")
     defaults.set(originalMargins, forKey: "epubMargins")
     defaults.set(originalPagination, forKey: "epubPaginated")
   }
@@ -108,10 +111,32 @@ extension EPUBReaderTests {
     margins.selectedSegment = index
     margins.sendAction(margins.action, to: margins.target)
   }
+  func verifyColumn(inset: CGFloat) async throws {
+    let pane = split.arrangedSubviews[1]
+    let webFrame = view.convert(view.bounds, to: pane)
+    // Include both the native inset and the actual edges of a rendered paragraph.
+    let edges = try #require(try await view.evaluateJavaScript("""
+      (() => {
+        for (const c of rendition.getContents()) {
+          const frame = c.window.frameElement.getBoundingClientRect();
+          for (const p of c.document.querySelectorAll("p")) {
+            for (const rect of p.getClientRects()) {
+              const x = rect.left + frame.left, y = rect.top + frame.top;
+              if (x >= -1 && x < innerWidth && y >= 0 && y < innerHeight)
+                return [x, rect.right + frame.left];
+            }
+          }
+        }
+      })()
+      """) as? [CGFloat])
+    #expect(abs(webFrame.minX + edges[0] - inset) <= 2)
+    #expect(abs(pane.bounds.width - webFrame.minX - edges[1] - inset) <= 2)
+  }
   for paginate in [false, true] {
     defaults.set(paginate, forKey: "epubPaginated")
     selectMargin(0)
-    try await wait(reader) { reader.paginated == paginate && abs(view.bounds.width - ((window.contentView?.bounds.width ?? 0) - 201)) < 2 }
+    let width = split.arrangedSubviews[1].bounds.width
+    try await wait(reader) { reader.paginated == paginate && abs(view.bounds.width - width * 0.9) < 2 }
     try await Task.sleep(for: .milliseconds(450))
     _ = try await view.callAsyncJavaScript("""
       const c = rendition.getContents().find(c => c.sectionIndex === 1);
@@ -134,15 +159,17 @@ extension EPUBReaderTests {
       rendition.on("resized", traceResize);
       rendition.on("displayed", traceResize); null;
       """)
-    let narrow = view.bounds.width
+    try await verifyColumn(inset: width * 0.05)
     selectMargin(1)
-    try await wait(reader) { abs(view.bounds.width - (narrow - 40)) < 2 }
+    try await wait(reader) { abs(view.bounds.width - width * 0.75) < 2 }
     try await Task.sleep(for: .milliseconds(850))
+    try await verifyColumn(inset: width * 0.125)
     let after = try await visible()
     #expect(after.contains(anchor), "Margin change (paginated=\(paginate)): lost \(anchor), first visible \(String(describing: after.first))")
     selectMargin(2)
-    try await wait(reader) { abs(view.bounds.width - (narrow - 104)) < 2 }
+    try await wait(reader) { abs(view.bounds.width - width * 0.60) < 2 }
     try await Task.sleep(for: .milliseconds(800))
+    try await verifyColumn(inset: width * 0.20)
     let wide = try await visible()
     let regularAnchor = try #require(after.first)
     #expect(wide.contains(regularAnchor), "Wide margins lost the reading position")
@@ -150,8 +177,13 @@ extension EPUBReaderTests {
     let originalFrame = window.frame
     window.setContentSize(NSSize(width: 700, height: 860))
     try await Task.sleep(for: .milliseconds(900))
+    let compactWidth = split.arrangedSubviews[1].bounds.width
+    #expect(view.bounds.width > compactWidth * 0.60 + 10)
     let rotated = try await visible()
     #expect(rotated.contains(beforeRotation), "Window orientation change lost the reading position")
+    window.setContentSize(NSSize(width: 1600, height: 800))
+    try await Task.sleep(for: .milliseconds(900))
+    try await verifyColumn(inset: (split.arrangedSubviews[1].bounds.width - 660) / 2)
     _ = try await view.evaluateJavaScript("""
       rendition.off("resized", traceResize); rendition.off("displayed", traceResize); null;
       """)
