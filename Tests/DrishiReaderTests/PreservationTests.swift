@@ -2,7 +2,7 @@ import PDFKit
 import SQLite3
 import Testing
 
-@testable import SimplePDF
+@testable import DrishiReader
 
 private func fixture(_ name: String) throws -> Data {
   let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

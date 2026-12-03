@@ -64,7 +64,7 @@ function checkResumableWrites_() {
   const cache=CacheService.getUserCache();
   if(cache.get('conditional-final-part-v1')==='yes') return;
   const create=googleRequest_(DRIVE_ROOT+'drive/v3/files?fields=id','post',{'Content-Type':'application/json'},
-      JSON.stringify({name:'SimplePDF resumable write check',parents:['appDataFolder']}));
+      JSON.stringify({name:'Drishi Reader resumable write check',parents:['appDataFolder']}));
   const id=JSON.parse(checkStatus_(create,200).getContentText()).id;
   const media=DRIVE_ROOT+'upload/drive/v2/files/'+id+'?uploadType=media&fields=etag,title,md5Checksum';
   try {

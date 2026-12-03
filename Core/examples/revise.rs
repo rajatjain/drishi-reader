@@ -4,7 +4,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = env::args().collect::<Vec<_>>();
     let base = fs::read(&args[1])?;
     let edits = fs::read(&args[2])?;
-    let tail = simplepdf_core::revision(&base, &edits)?;
+    let tail = drishi_reader_core::revision(&base, &edits)?;
     fs::OpenOptions::new()
         .append(true)
         .open(&args[1])?

@@ -1,7 +1,7 @@
 import PDFKit
 import Testing
 
-@testable import SimplePDF
+@testable import DrishiReader
 
 @Test @MainActor func sidebarFollowsNestedDestinationsAndRespectsManualScrolling() throws {
   _ = NSApplication.shared

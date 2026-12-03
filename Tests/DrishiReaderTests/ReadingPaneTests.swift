@@ -2,7 +2,7 @@ import PDFKit
 import SwiftUI
 import Testing
 
-@testable import SimplePDF
+@testable import DrishiReader
 
 @MainActor @Test func fitTracksViewportAndManualZoomLeavesFit() async throws {
   _ = NSApplication.shared
@@ -450,9 +450,14 @@ import Testing
   #expect(editButtons.count == 12)
   let underline = try #require(editButtons.first { $0.toolTip == "Underline" })
   #expect(underline.accessibilityValue() as? String == "Selected")
-  underline.mouseEntered(with: move)
+  func trackingEvent(_ type: NSEvent.EventType) throws -> NSEvent {
+    try #require(NSEvent.enterExitEvent(with: type, location: onText, modifierFlags: [],
+      timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 3,
+      trackingNumber: 0, userData: nil))
+  }
+  underline.mouseEntered(with: try trackingEvent(.mouseEntered))
   #expect(underline.hovered)
-  underline.mouseExited(with: move)
+  underline.mouseExited(with: try trackingEvent(.mouseExited))
   #expect(!underline.hovered)
   underline.performClick(nil)
   #expect(palette.target === mark)

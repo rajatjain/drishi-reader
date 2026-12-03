@@ -79,7 +79,7 @@ struct UpdateChip: View {
     .popover(isPresented: $showing, arrowEdge: .bottom) {
       VStack(alignment: .leading, spacing: 10) {
         Text("Update ready").font(.headline)
-        Text("Restart SimplePDF to use the new build. Your documents will reopen.")
+        Text("Restart Drishi Reader to use the new build. Your documents will reopen.")
         HStack {
           Spacer()
           Button("Later") { showing = false }.keyboardShortcut(.cancelAction)

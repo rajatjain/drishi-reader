@@ -85,7 +85,7 @@ import UniformTypeIdentifiers
     helper.arguments = ["-c", """
       while kill -0 "$1" 2>/dev/null; do sleep 0.3; done
       exec /usr/bin/open -n -a "$2" --args --resume-update "$3"
-      """, "simplepdf-restart", String(ProcessInfo.processInfo.processIdentifier), update.bundleURL.path, token]
+      """, "drishi-reader-restart", String(ProcessInfo.processInfo.processIdentifier), update.bundleURL.path, token]
     do { try helper.run() } catch { try? FileManager.default.removeItem(at: file); throw error }
   }
   private var sessionFile: URL { Store.shared.folder.appendingPathComponent("Reading session.json") }
@@ -95,7 +95,7 @@ import UniformTypeIdentifiers
   private func saveWorkspace() {
     guard NSApp.delegate === self, !terminating, !readers.isEmpty || !libraryWindows.isEmpty else { return }
     do { try JSONEncoder().encode(workspaceSnapshot()).write(to: sessionFile, options: .atomic) }
-    catch { NSLog("Could not save the SimplePDF session: %@", error.localizedDescription) }
+    catch { NSLog("Could not save the Drishi Reader session: %@", error.localizedDescription) }
   }
   func closingLastWorkspace(_ window: NSWindow?) {
     guard let window, readers.count + libraryWindows.count == 1,
@@ -262,7 +262,7 @@ import UniformTypeIdentifiers
       styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered, defer: false)
     w.isReleasedWhenClosed = false
-    w.tabbingIdentifier = "SimplePDF.Documents"
+    w.tabbingIdentifier = "DrishiReader.Documents"
     w.title = shelf.rawValue
     w.tab.title = shelf.rawValue
     if let pending, let path = pending.path {
@@ -352,13 +352,13 @@ import UniformTypeIdentifiers
       it.submenu = m
       return m
     }
-    let app = group("SimplePDF")
+    let app = group("Drishi Reader")
     app.addItem(
-      menuItem("About SimplePDF", #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
+      menuItem("About Drishi Reader", #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
     app.addItem(menuItem("Settings…", #selector(settings), ",", target: self))
     app.addItem(.separator())
-    app.addItem(menuItem("Hide SimplePDF", #selector(NSApplication.hide(_:)), "h"))
-    app.addItem(menuItem("Quit SimplePDF", #selector(NSApplication.terminate(_:)), "q"))
+    app.addItem(menuItem("Hide Drishi Reader", #selector(NSApplication.hide(_:)), "h"))
+    app.addItem(menuItem("Quit Drishi Reader", #selector(NSApplication.terminate(_:)), "q"))
     let file = group("File")
     for (s, sel, k) in [
       ("Open File…", #selector(pick), "o"), ("New Window", #selector(newWindow), "n"),

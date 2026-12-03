@@ -100,7 +100,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     w.title = record.name
     w.tab.title = record.name
     w.representedURL = self.url
-    w.tabbingIdentifier = "SimplePDF.Documents"
+    w.tabbingIdentifier = "DrishiReader.Documents"
     w.tabbingMode = .automatic
     w.minSize = NSSize(width: 560, height: 380)
     w.delegate = self

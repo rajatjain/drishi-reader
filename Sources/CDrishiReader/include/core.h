@@ -1,5 +1,5 @@
-#ifndef SIMPLEPDF_CORE_H
-#define SIMPLEPDF_CORE_H
+#ifndef DRISHI_READER_CORE_H
+#define DRISHI_READER_CORE_H
 #include <stddef.h>
 #include <stdint.h>
 #ifdef __cplusplus

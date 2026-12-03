@@ -2,7 +2,7 @@ import AppKit
 import PDFKit
 import Testing
 
-@testable import SimplePDF
+@testable import DrishiReader
 
 @Test func renderCacheSurvivesRelaunchAndRejectsReplacedPDF() async throws {
   let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

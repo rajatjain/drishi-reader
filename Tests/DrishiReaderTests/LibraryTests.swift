@@ -1,7 +1,7 @@
 import AppKit
 import Testing
 
-@testable import SimplePDF
+@testable import DrishiReader
 
 @Test @MainActor func libraryOpensAtReadableSize() throws {
   _ = NSApplication.shared

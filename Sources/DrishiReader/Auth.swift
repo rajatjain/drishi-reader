@@ -115,7 +115,7 @@ enum Vault {
             let code = parts.queryItems?.first(where: { $0.name == "code" })?.value
             con.send(
               content: Data(
-                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\nReturn to SimplePDF. You can close this tab."
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\nReturn to Drishi Reader. You can close this tab."
                   .utf8), completion: .contentProcessed({ _ in con.cancel() }))
             self.finish(
               code.map { .success($0) } ?? .failure(Failure("Google sign-in was cancelled.")))

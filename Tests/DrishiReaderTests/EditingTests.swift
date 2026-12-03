@@ -1,7 +1,7 @@
 import PDFKit
 import Testing
 
-@testable import SimplePDF
+@testable import DrishiReader
 
 private func document(_ colors: [NSColor]) throws -> PDFDocument {
   let doc = PDFDocument()

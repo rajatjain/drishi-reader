@@ -1,6 +1,6 @@
-# SimplePDF for macOS
+# Drishi Reader for macOS
 
-A local-first reader for macOS 14 and later. AppKit and SwiftUI provide the interface, Apple PDFKit displays and selects text, and the shared Rust library in `Core` writes all document revisions using lopdf. The library has no Apple framework dependencies.
+Drishi Reader (formerly SimplePDF) is a local-first reader from Forty Seven Apps for macOS 14 and later. AppKit and SwiftUI provide the interface, Apple PDFKit displays and selects text, and the shared Rust library in `Core` writes all document revisions using lopdf. The library has no Apple framework dependencies.
 
 ## Run
 
@@ -8,8 +8,10 @@ Build with a current macOS SDK, Swift, and stable Rust/Cargo. The official Rust 
 
 ```sh
 Scripts/build-app.sh
-open "$HOME/Applications/SimplePDF.app"
+open "$HOME/Applications/Drishi Reader.app"
 ```
+
+Keep the existing SimplePDF library in place when upgrading. Launch Drishi Reader from its new bundle path after installation.
 
 The script installs the app in `~/Applications`. To retain a consistent signing identity across installs, put your code-signing certificate name or fingerprint on one line in `.signing-identity` at the repository root. Git ignores this machine-local file. With no file, builds use ad-hoc signing. If a configured certificate is unavailable, signing fails before the installer replaces the app.
 
@@ -21,8 +23,8 @@ Open a local EPUB from Finder, Open File (⌘O), or Recents. EPUB and PDF docume
 
 ## Reading and editing
 
-- Launching SimplePDF restores the previous windows, selected tabs, and saved reading positions. Files that have moved or become unavailable are skipped.
-- Restored tabs load their PDF when selected. A matching saved page preview can appear while the live reader opens. The Pages sidebar renders visible thumbnails on demand. Missing, damaged, and older-format thumbnails rebuild automatically from the saved PDF. SimplePDF keeps up to 128 MiB of renders in its local cache and skips disk caching for encrypted documents and unsaved edits.
+- Launching Drishi Reader restores the previous windows, selected tabs, and saved reading positions. Files that have moved or become unavailable are skipped.
+- Restored tabs load their PDF when selected. A matching saved page preview can appear while the live reader opens. The Pages sidebar renders visible thumbnails on demand. Missing, damaged, and older-format thumbnails rebuild automatically from the saved PDF. Drishi Reader keeps up to 128 MiB of renders in its local cache and skips disk caching for encrypted documents and unsaved edits.
 - **⌘T** opens Recents in a new tab. **⌘N** opens Recents in a separate window. Clicking a cover or list row opens the document in the current Recents tab. Recents groups PDFs and EPUBs in both views. **Open File… (⌘O)** also uses the current Recents tab. From a reader, **⌘O** opens another document alongside it. Opening a PDF that is already open focuses its existing tab. **⌘L** shows the library.
 - Hover near the bottom center of the reading pane for navigation and zoom. The chevrons and Left/Right keys turn pages. In Fit Page, Page Up and Page Down fit the whole destination page. Up/Down scroll in continuous view and turn pages in single-page view. The View menu also offers reading history. Press **⌘G**, type a page number, and press Return to jump. **View → Fit Page (⌘1)** keeps the whole page fitted as the window resizes and shows its current zoom in the toolbar. **View → Actual Size (⌘2)** selects a fixed 100% zoom. Check **View → Always Show Reading Controls** to keep the PDF and EPUB controls visible. Uncheck it to restore the five-second auto-hide. The same preference is available in **Settings → View**. **⌘F** searches the document.
 - Select text and click **Highlight**, **Underline**, or **Strikethrough** to apply a mark. The dot beside each tool shows its remembered color. Click the dot to change that tool’s color while keeping the text selected. Choose a preset or use the multicolor dot for a custom color. Clicking an existing mark lets you recolor it, change its type, edit its comment, or delete it. Recoloring a mark also sets the default for that tool across documents and relaunches.
@@ -31,7 +33,7 @@ Open a local EPUB from Finder, Open File (⌘O), or Recents. EPUB and PDF docume
 - The **Pages** sidebar allows free scrolling. On a page turn, it recenters the selected thumbnail when its midpoint leaves the middle half of the visible list.
 - In **Bookmarks**, the footer shows the current reading page. Selection follows nested destinations, highlighting a visible ancestor inside a collapsed branch. Search by title to reveal matches and their parent bookmarks. Clear the search to restore the expanded branches. Destination page numbers appear beside titles. Use **Add Bookmark…** to create an entry or the context menu to rename, reorder, nest, retarget, or delete it.
 - **⌘S** writes edits to the PDF. A small cobalt dot marks unsaved edits in the title and tab. **⌘Z** undoes an edit and **⇧⌘Z** redoes it before saving. Deleting a highlight created since the last save clears the dot when it cancels the last outstanding edit. Closing prompts to save, discard, or keep editing.
-- Settings offers system, light, and dark color modes, four Feedbasket palettes, and native toolbar appearances. Liquid Glass requires macOS 26 or later. The selection tools, annotation editor, and bottom reading controls share the window appearance. Regular uses a solid surface. Liquid Glass uses native glass. macOS controls system sheets and accessibility effects. Dark page rendering is display-only and affects embedded images.
+- Settings offers system, light, and dark color modes, four FeedBasket palettes, and native toolbar appearances. Liquid Glass requires macOS 26 or later. The selection tools, annotation editor, and bottom reading controls share the window appearance. Regular uses a solid surface. Liquid Glass uses native glass. macOS controls system sheets and accessibility effects. Dark page rendering is display-only and affects embedded images.
 
 ## Connect Google Drive
 
@@ -45,7 +47,7 @@ The app opens Google’s sign-in page using a loopback callback and PKCE. It sto
 
 ## Offline and sync behavior
 
-The local library lives under `~/Library/Application Support/SimplePDF`. Drive documents have a working PDF, a baseline, and sync metadata in separate directories keyed by account and Drive file ID. A saved working file that differs from its baseline is a durable pending upload. The app checks open Drive documents periodically and retries pending work on launch and while running.
+The bundle identifier, Keychain service, and PDF annotation identifiers retain their original names for compatibility. The local library lives under `~/Library/Application Support/SimplePDF`. Drive documents have a working PDF, a baseline, and sync metadata in separate directories keyed by account and Drive file ID. A saved working file that differs from its baseline is a durable pending upload. The app checks open Drive documents periodically and retries pending work on launch and while running.
 
 Before uploading to a real PDF, the app tests a deliberately stale write on a temporary file in its private app-data folder. The server must reject the upload with HTTP 412. Uploads of actual documents use the ETag returned by the Drive v2 files resource. If the server ignores the condition, the app preserves the local edit and reports the issue. Use **Google Drive → Refresh** or **File → Sync Now** to retry.
 
@@ -55,7 +57,7 @@ Concurrent edits are reconciled against the saved baseline. The merge matches pa
 
 **Save** appends PDF objects, cross-reference information, and a trailer that points to the previous revision. On APFS the app clones the existing file, checks the exact base bytes, writes and flushes the new suffix, then atomically replaces the working file. Other filesystems can require a local copy. The editor still parses the working document in memory. Encrypted documents can be opened with PDFKit and currently support reading only. Incremental revisions retain earlier file contents, including deleted pages.
 
-Highlights, underlines, and strikeouts are standard markup annotations with selection coordinates, colors, identifiers, and appearance streams. Bookmarks use the PDF outline tree. Text/image annotations, thumbnail insertions, and conflict merges use the same writer. The core exposes a C interface in `Sources/CSimplePDF/include/core.h` so another native app can call it.
+Highlights, underlines, and strikeouts are standard markup annotations with selection coordinates, colors, identifiers, and appearance streams. Bookmarks use the PDF outline tree. Text/image annotations, thumbnail insertions, and conflict merges use the same writer. The core exposes a C interface in `Sources/CDrishiReader/include/core.h` so another native app can call it.
 
 When a page is deleted, bookmarks, internal links and named destinations move to the next surviving page (the previous page when deleting the last one). Moving a page keeps its original destinations. Copied internal links retain targets included in the copy; a link to an unselected source page becomes inactive in the copy. Imported AcroForm fields retain their hierarchy and values, with numbered names for collisions. Unsupported XFA, signature, calculation and incompatible resource cases fail the import before it changes the working PDF.
 
@@ -82,7 +84,7 @@ Large direct uploads and full-file fallbacks from delta mode stay queued on the 
 
 Each device owns a versioned JSON record per Drive file in Google's private app-data folder. The record contains `version`, `document` (Drive file ID), `device` (installation ID), and `position`. Position stores a zero-based page index, a page fingerprint, x and y fractions in unrotated PDF crop-box coordinates, and `readAt` in Unix seconds. The largest reading timestamp wins independently of upload time, subject to device clock accuracy. Both client platforms must use OAuth clients from the same Google Cloud project for shared app data. Local-only documents have no Drive record.
 
-The Cobalt Spread icon has separate cobalt and book layers in `Artwork/SimplePDF.icon`. The build renders a Mac-grid ICNS and compiles the layered asset when Xcode’s icon tools are available. The portable PNG and shared light/dark palettes live in `Sources/SimplePDF/Resources`.
+The Cobalt Spread icon has separate cobalt and book layers in `Artwork/DrishiReader.icon`. The build renders a Mac-grid ICNS and compiles the layered asset when Xcode’s icon tools are available. The portable PNG and shared light/dark palettes live in `Sources/DrishiReader/Resources`.
 
 Cobalt Spread is the Finder and default Dock icon. The empty Recents screen shows the same artwork. In Settings → Appearance, **Match Dock icon to app palette** tints the running Dock icon for Ink & Paper, Eucalyptus, or Apricot. Blue and System use the original cobalt artwork in both Regular and Liquid Glass.
 

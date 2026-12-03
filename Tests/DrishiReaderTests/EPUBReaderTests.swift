@@ -1,7 +1,7 @@
 import AppKit
 import Testing
 import WebKit
-@testable import SimplePDF
+@testable import DrishiReader
 
 // Measure rendered glyphs independently of epub.js location reports and the saved reading position.
 @MainActor private func visibleWords(in view: WKWebView) async throws -> [String] {

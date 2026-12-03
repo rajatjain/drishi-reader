@@ -2,7 +2,7 @@ import AppKit
 import PDFKit
 import Testing
 
-@testable import SimplePDF
+@testable import DrishiReader
 
 @MainActor @Test func page233MarkupKeepsViewportAndRefreshesThumbnail() async throws {
   _ = NSApplication.shared

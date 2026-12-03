@@ -3,15 +3,15 @@ import Foundation
 import PackageDescription
 
 let rustLib = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(
-  "Core/target/release/libsimplepdf_core.a"
+  "Core/target/release/libdrishi_reader_core.a"
 ).path
 
 let package = Package(
-  name: "SimplePDF", platforms: [.macOS(.v14)],
+  name: "DrishiReader", platforms: [.macOS(.v14)],
   targets: [
-    .target(name: "CSimplePDF"),
+    .target(name: "CDrishiReader"),
     .executableTarget(
-      name: "SimplePDF", dependencies: ["CSimplePDF"], resources: [.copy("Resources")],
+      name: "DrishiReader", dependencies: ["CDrishiReader"], resources: [.copy("Resources")],
       linkerSettings: [.unsafeFlags([rustLib])]),
-    .testTarget(name: "SimplePDFTests", dependencies: ["SimplePDF"]),
+    .testTarget(name: "DrishiReaderTests", dependencies: ["DrishiReader"]),
   ])

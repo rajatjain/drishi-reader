@@ -1,4 +1,4 @@
-import CSimplePDF
+import CDrishiReader
 import Darwin
 import Foundation
 
@@ -33,7 +33,7 @@ enum CoreRevision {
   // before replacement leaves the old document readable.
   static func commit(_ bytes: Data, baseLength: Int, to url: URL) throws {
     let tmp = url.deletingLastPathComponent().appendingPathComponent(
-      ".simplepdf-" + UUID().uuidString)
+      ".drishi-reader-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: tmp) }
     if clonefile(url.path, tmp.path, 0) != 0 { try FileManager.default.copyItem(at: url, to: tmp) }
     let handle = try FileHandle(forWritingTo: tmp)

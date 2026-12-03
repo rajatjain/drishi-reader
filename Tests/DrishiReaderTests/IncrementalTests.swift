@@ -2,7 +2,7 @@ import Foundation
 import PDFKit
 import Testing
 
-@testable import SimplePDF
+@testable import DrishiReader
 
 // A four-MiB page content stream with known xref offsets.
 private func fixture(mebibytes: Int = 4) -> Data {

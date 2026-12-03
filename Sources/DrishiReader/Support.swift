@@ -52,7 +52,7 @@ final class Store {
   static let shared = Store()
   let renderCache: RenderCache
   let folder: URL
-  private let queue = DispatchQueue(label: "SimplePDF.library")
+  private let queue = DispatchQueue(label: "DrishiReader.library")
   private var db: OpaquePointer?
   private var pending: [String: Entry] = [:]
   private var lastError: String?
