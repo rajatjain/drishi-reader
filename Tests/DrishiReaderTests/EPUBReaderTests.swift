@@ -49,7 +49,7 @@ extension EPUBReaderTests {
     window.contentView?.layoutSubtreeIfNeeded()
     let view = try #require(reader.webView)
     // A locked or headless macOS session suspends WebKit animation frames.
-    // Supply layout ticks for this test, as in FeedBasket’s WebKit workflow.
+    // Supply layout ticks for this test, as in Drishi Feed’s WebKit workflow.
     view.configuration.userContentController.addUserScript(WKUserScript(source: """
       window.requestAnimationFrame = fn => setTimeout(() => fn(performance.now()), 16);
       window.cancelAnimationFrame = clearTimeout;

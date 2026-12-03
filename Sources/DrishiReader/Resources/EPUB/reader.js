@@ -1,4 +1,4 @@
-// Adapted from FeedBasket’s EPUB shell. Publisher content stays in sandboxed frames.
+// Adapted from Drishi Feed’s EPUB shell. Publisher content stays in sandboxed frames.
 const send = (type, data = {}) => window.webkit.messageHandlers.reader.postMessage({ type, ...data });
 let book, rendition, toc, hits = [], hitIndex = -1, searchGeneration = 0;
 let openingPublication = true;
@@ -6,10 +6,10 @@ let appearance, locationsPending = true, fixedLayout = false;
 function styleChapter(contents) {
     if (fixedLayout || !appearance) return;
     const doc = contents.document;
-    let style = doc.getElementById("feedbasket-typography");
+    let style = doc.getElementById("drishi-feed-typography");
     if (!style) {
         style = doc.createElementNS("http://www.w3.org/1999/xhtml", "style");
-        style.id = "feedbasket-typography";
+        style.id = "drishi-feed-typography";
         doc.head.appendChild(style);
     }
     const { font, alignment } = appearance;

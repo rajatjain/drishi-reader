@@ -14,7 +14,7 @@ struct EPUBPosition: Codable {
   var label: String { "Chapter \(chapter + 1) · \(percentageLabel)" }
 }
 
-// The bundled epub.js shell is shared with FeedBasket. Only local bytes and reading
+// The bundled epub.js shell is shared with Drishi Feed. Only local bytes and reading
 // preferences cross the bridge. A CFI belongs to the exact edition that produced it.
 @MainActor final class EPUBReader: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMessageHandler {
   let url: URL
