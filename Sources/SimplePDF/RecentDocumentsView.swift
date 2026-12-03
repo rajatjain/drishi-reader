@@ -52,10 +52,7 @@ struct RecentDocumentsView: View {
 
   @ViewBuilder private func section(_ title: String, files: [FileRow]) -> some View {
     if !files.isEmpty {
-      HStack {
-        Text(title).font(.title3.bold())
-        Text("\(files.count)").foregroundStyle(.secondary)
-      }.padding(.top, 16).padding(.bottom, 8)
+      Text(title).font(.title3.bold()).padding(.top, 16).padding(.bottom, 8)
       if showsThumbnails {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 16)], alignment: .leading, spacing: 18) {
           ForEach(files) { row in

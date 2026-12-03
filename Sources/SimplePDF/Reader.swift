@@ -10,13 +10,13 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   var pdf: PDFDocument
   let canvas = Canvas()
   let sidebar = Sidebar()
-  let switcher = NSSegmentedControl(
-    labels: ["Pages", "Bookmarks"], trackingMode: .selectOne, target: nil, action: nil)
+  lazy var modeControl = WorkspaceModeControl(["Pages", "Bookmarks"], label: "PDF sidebar", accessory: sidebar.searchField)
+  var switcher: NSSegmentedControl { modeControl.segments }
   lazy var readingPane = ReadingPane(self)
   private(set) var fitsPage = false
   private var pendingFit: DispatchWorkItem?
   let cloudLabel = NSTextField(labelWithString: "")
-  let split = NSSplitView()
+  lazy var split = WorkspaceSplitView(sidebar: sidebar.pane(modeControl: modeControl), detail: readingPane)
   var rustDraft: Data?
   var rustBaseLength: Int?
   let documentUndo: UndoManager = {
@@ -118,17 +118,10 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     switcher.target = self
     switcher.action = #selector(toggleMode)
     switcher.selectedSegment = sidebar.bookmarks ? 1 : 0
-    let side = sidebar.pane(switcher: switcher)
-    split.isVertical = true
-    split.dividerStyle = .thin
-    split.addArrangedSubview(side)
-    split.addArrangedSubview(readingPane)
     w.contentView = split
     w.initialFirstResponder = canvas
     w.makeFirstResponder(canvas)
-    split.setPosition(sessionTab?.sidebarWidth ?? 228, ofDividerAt: 0)
-    side.isHidden = sessionTab?.sidebarHidden == true
-    split.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
+    split.sidebarHidden = sessionTab?.sidebarHidden == true
     documentTitle.stringValue = record.name
     _ = WorkspaceToolbar(in: w, title: documentTitle, status: openingEntry.driveID == nil ? nil : cloudLabel)
     applyAppearance()
@@ -313,21 +306,15 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     viewChanged()
   }
   func applyAppearance() {
-    let regular = defaults.string(forKey: "material") == "Regular"
     readingPane.controls.applyAppearance()
     sidebar.headerSurface?.applyAppearance()
     sidebar.footerSurface?.applyAppearance()
     markupPalette.surface?.applyAppearance()
     (window?.toolbar as? WorkspaceToolbar)?.applyStyle()
     let dark = window?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-    let p = palettes[defaults.string(forKey: "palette") ?? "system"]
-    let sidebarColor = p.map { color($0.sidebar[dark ? 1 : 0]) }
-    if #available(macOS 26, *), !regular {
-      sidebar.backgroundColor = sidebarColor?.withAlphaComponent(0.32) ?? .clear
-    } else {
-      sidebar.backgroundColor = sidebarColor ?? .windowBackgroundColor
-    }
-    switcher.selectedSegmentBezelColor = p.map { color($0.accent[dark ? 1 : 0]) }
+    sidebar.backgroundColor = .clear
+    split.applyAppearance(palette: defaults.string(forKey: "palette") ?? "system",
+                          material: defaults.string(forKey: "material") ?? "Follow macOS")
     canvas.documentView?.wantsLayer = true
     let filter = CIFilter(name: "CIColorInvert")
     let filters: [CIFilter] = dark ? [filter].compactMap { $0 } : []
@@ -501,10 +488,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     pageChanged()
   }
   @objc func toggleSidebar() {
-    let v = split.arrangedSubviews[0]
-    v.isHidden.toggle()
-    split.adjustSubviews()
-    if v.isHidden { window?.makeFirstResponder(canvas) }
+    split.sidebarHidden.toggle()
+    if split.sidebarHidden { window?.makeFirstResponder(canvas) }
     sidebar.scheduleThumbnails()
   }
   struct ReadingStop: Equatable {

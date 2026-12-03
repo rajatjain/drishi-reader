@@ -9,7 +9,7 @@ final class WorkspaceToolbar: NSToolbar, NSToolbarDelegate, NSSearchFieldDelegat
   private let searchField = NSSearchField()
   private var actions: [NSToolbarItem.Identifier] {
     if let page = workspace?.libraryPage {
-      var items = ["search"]
+      var items = ["open", "search"]
       if page.shelf == .drive { items.append("refresh") }
       return (items + ["sidebar"]).map { .init($0) }
     }
@@ -73,6 +73,7 @@ final class WorkspaceToolbar: NSToolbar, NSToolbarDelegate, NSSearchFieldDelegat
     default:
       let symbol: String
       switch id.rawValue {
+      case "open": symbol = "folder"; item.label = "Open File…"
       case "sidebar": symbol = "sidebar.left"; item.label = "Toggle sidebar"
       case "find": symbol = "magnifyingglass"; item.label = "Find in document"
       case "appearance": symbol = "textformat"; item.label = "Reading appearance"
@@ -87,6 +88,7 @@ final class WorkspaceToolbar: NSToolbar, NSToolbarDelegate, NSSearchFieldDelegat
 
   @objc private func performAction(_ item: NSToolbarItem) {
     switch item.itemIdentifier.rawValue {
+    case "open": App.shared.pick()
     case "sidebar":
       (workspace?.delegate as? Reader)?.toggleSidebar()
       workspace?.libraryPage?.sidebarHidden.toggle()

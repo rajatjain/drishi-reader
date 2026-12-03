@@ -67,7 +67,7 @@ async function loadPublication(...args) {
         })]);
     } finally { clearInterval(clock); }
 }
-async function openBook(bytes, start, settings, fitPage = false) {
+async function openBook(bytes, start, settings, fitPage = false, scrollOffset = null) {
     book = ePub();
     // Validate epub.js's own ZIP directory before it inflates any publication resources.
     const unarchive = book.unarchive.bind(book);
@@ -90,6 +90,15 @@ async function openBook(bytes, start, settings, fitPage = false) {
         await Promise.all(rendition.getContents().map(c => c.document.fonts.ready));
         await new Promise(requestAnimationFrame);
         await rendition.display(start);
+        if (!fitPage && Number.isFinite(scrollOffset)) {
+            const range = rendition.getRange(start);
+            if (range) {
+                const container = rendition.manager.container;
+                const frame = range.startContainer.ownerDocument.defaultView.frameElement;
+                const top = frame.getBoundingClientRect().top + range.getBoundingClientRect().top;
+                container.scrollTop += top - container.getBoundingClientRect().top - scrollOffset;
+            }
+        }
     }
     openingPublication = false;
     rendition.reportLocation();
@@ -112,7 +121,10 @@ function createRendition(fitPage) {
     });
     rendition.on("displayError", () => send("error", {message:"This chapter could not be opened."}));
     rendition.on("relocated", loc => {
-        const {index, cfi, displayed} = loc.start;
+        if (openingPublication || pendingResizeAnchor) return;
+        const anchor = visibleTextPosition();
+        const {index, displayed} = loc.start;
+        const cfi = anchor?.cfi ?? loc.start.cfi;
         const contents = rendition.getContents().find(c => c.sectionIndex === index);
         const current = contents?.document;
         let chapter = toc.findIndex(t => t.spine >= index);
@@ -126,8 +138,7 @@ function createRendition(fitPage) {
         const location = total ? book.locations.locationFromCfi(cfi) + 1 : 0;
         const estimate = (index + (displayed.page - 1) / Math.max(1, displayed.total)) / book.spine.length;
         const progress = loc.atEnd ? 1 : total ? book.locations.percentageFromLocation(location - 1) : estimate;
-        if (openingPublication || pendingResizeAnchor) return;
-        send("position", { cfi, chapter, atStart:loc.atStart, atEnd:loc.atEnd, page:index + 1, progress, location, total, locationsPending,
+        send("position", { cfi, scrollOffset:!fitPage && anchor ? anchor.top : null, chapter, atStart:loc.atStart, atEnd:loc.atEnd, page:index + 1, progress, location, total, locationsPending,
             displayPage:displayed.page, displayTotal:displayed.total,
             chapterPages:toc[chapter].spine === index && !toc[chapter].href.includes("#") &&
                 toc[chapter+1]?.spine !== index });
@@ -162,7 +173,9 @@ async function resizeRendition(width, height) {
 
 // A paginated CFI from epub.js can point into the preceding column. Hit-test the
 // first visible line in the chapter iframe, using its own document coordinates.
-function visibleTextAnchor() {
+function visibleTextAnchor() { return visibleTextPosition()?.cfi; }
+
+function visibleTextPosition() {
     const viewport = rendition.manager.container.getBoundingClientRect();
     for (const c of rendition.getContents()) {
         const frame = c.window.frameElement.getBoundingClientRect();
@@ -180,7 +193,7 @@ function visibleTextAnchor() {
                 const rect = range.getBoundingClientRect();
                 if (!rect.height || rect.top < top - 1 || y < rect.top || y > rect.bottom ||
                     rect.left < left || rect.left >= right || Math.abs(rect.left - x) > 12) continue;
-                return c.cfiFromRange(range);
+                return { cfi:c.cfiFromRange(range), top:frame.top + rect.top - viewport.top };
             }
         }
     }
@@ -323,12 +336,16 @@ function turn(delta) {
         const container = manager.container;
         const height = container.clientHeight;
         if (!height) return;
-        // Load adjoining sections before scrolling across a chapter boundary.
-        await manager.q.enqueue(() => manager.check(0, height));
         const chapter = manager.visible()[0]?.contents;
         const lineHeight = chapter && parseFloat(chapter.window.getComputedStyle(chapter.document.body).lineHeight);
         const overlap = Math.min(lineHeight || 24, height / 2);
-        container.scrollTop += delta * Math.max(1, height - Math.round(overlap));
+        const step = Math.max(1, height - Math.round(overlap));
+        const remaining = delta > 0 ? container.scrollHeight - container.scrollTop - height : container.scrollTop;
+        if (remaining < step) {
+            // At the loaded edge, allow epub.js to append or prepend the adjoining spine item.
+            await manager.check(0, height);
+        }
+        container.scrollTop += delta * step;
         rendition.reportLocation();
     });
 }

@@ -189,13 +189,32 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
     if let hoverArea { removeTrackingArea(hoverArea) }
     let rect = controls.frame.insetBy(dx: -16, dy: -12).intersection(bounds)
     hoverArea = nil
-    guard !rect.isEmpty else { return }
-    let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeInActiveApp], owner: self)
+    guard let window, !rect.isEmpty else {
+      updateToolbarHover(inside: false)
+      return
+    }
+    let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    let inside = visibleRect.contains(point) && rect.contains(point)
+    var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeInActiveApp]
+    if inside { options.insert(.assumeInside) }
+    let area = NSTrackingArea(rect: rect, options: options, owner: self)
     addTrackingArea(area)
     hoverArea = area
+    updateToolbarHover(inside: inside)
   }
-  override func mouseEntered(with event: NSEvent) { hovered = true; reveal() }
-  override func mouseExited(with event: NSEvent) { hovered = false; scheduleHide() }
+  func updateToolbarHover(inside: Bool) {
+    // Rebuilding an area can discard its exit event. Only a real change in
+    // hover state should affect the current five-second deadline.
+    guard hovered != inside else { return }
+    hovered = inside
+    if inside { reveal() } else { scheduleHide() }
+  }
+  override func mouseEntered(with event: NSEvent) {
+    if event.trackingArea === hoverArea { updateToolbarHover(inside: true) }
+  }
+  override func mouseExited(with event: NSEvent) {
+    if event.trackingArea === hoverArea { updateToolbarHover(inside: false) }
+  }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil { reveal() } else { hideWork?.cancel() }

@@ -9,7 +9,9 @@ struct EPUBPosition: Codable {
   let cfi, revision: String
   let chapter: Int
   let progress, readAt: Double
-  var label: String { "Chapter \(chapter + 1) · \(Int((progress * 100).rounded()))%" }
+  var scrollOffset: Double? = nil
+  var percentageLabel: String { "\(Int((progress * 100).rounded()))%" }
+  var label: String { "Chapter \(chapter + 1) · \(percentageLabel)" }
 }
 
 // The bundled epub.js shell is shared with FeedBasket. Only local bytes and reading
@@ -21,22 +23,10 @@ struct EPUBPosition: Codable {
   static let shell = Bundle.module.url(forResource: "reader", withExtension: "html", subdirectory: "Resources/EPUB")
   @Published var appearanceTab = false
   @Published var sidebarHidden = false
-  static let sidebarWidths: ClosedRange<CGFloat> = 180...340
-  @Published private(set) var sidebarWidth: CGFloat = 216
-
-  func restoreSidebarWidth(_ sessionWidth: CGFloat?) {
-    // Older sessions recorded the split view's automatic expansion, up to 500 points.
-    let saved = defaults.object(forKey: "epubSidebarWidth") as? Double
-    let width = sessionWidth.flatMap { Self.sidebarWidths.contains($0) ? $0 : nil } ?? saved ?? 216
-    sidebarWidth = min(max(width, Self.sidebarWidths.lowerBound), Self.sidebarWidths.upperBound)
-  }
-  func resizeSidebar(to width: CGFloat) {
-    sidebarWidth = min(max(width, Self.sidebarWidths.lowerBound), Self.sidebarWidths.upperBound)
-    defaults.set(sidebarWidth, forKey: "epubSidebarWidth")
-  }
   @Published var atStart = true
   @Published var atEnd = true
-  @Published var pageLabel: String?
+  @Published private(set) var pageLabel: String?
+  @Published private(set) var locationLabel: String?
   @objc func nextScreen() { call("turn", 1) }
   @objc func previousScreen() { call("turn", -1) }
   @Published var showFind = false
@@ -74,9 +64,9 @@ struct EPUBPosition: Codable {
         }.value
         try Task.checkCancellation()
         self.revision = revision
-        let saved = entry.epubPosition
-        let start = remember && saved?.revision == revision ? saved?.cfi : nil
-        try await run("loadPublication", [encoded, start as Any? ?? NSNull(), settings, paginated])
+        let saved = remember && entry.epubPosition?.revision == revision ? entry.epubPosition : nil
+        try await run("loadPublication", [encoded, saved?.cfi as Any? ?? NSNull(), settings, paginated,
+                                          saved?.scrollOffset as Any? ?? NSNull()])
       } catch {
         if !Task.isCancelled { self.error = Self.message(error) }
       }
@@ -119,8 +109,13 @@ struct EPUBPosition: Codable {
          let total = data["displayTotal"] as? Int, page > 0, total >= page {
         pageLabel = "Chapter \(chapter + 1) · Page \(page) of \(total)"
       } else { pageLabel = nil }
+      if let location = data["location"] as? Int, let total = data["total"] as? Int,
+         location > 0, location <= total {
+        locationLabel = "Location \(location.formatted()) of \(total.formatted())"
+      } else { locationLabel = nil }
       position = EPUBPosition(cfi: cfi, revision: revision, chapter: chapter,
-                              progress: min(1, max(0, progress)), readAt: Date().timeIntervalSince1970)
+                              progress: min(1, max(0, progress)), readAt: Date().timeIntervalSince1970,
+                              scrollOffset: data["scrollOffset"] as? Double)
       if remember {
         needsSave = true
         pendingSave?.cancel()

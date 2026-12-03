@@ -3,6 +3,32 @@ import Testing
 import WebKit
 @testable import SimplePDF
 
+// Measure rendered glyphs independently of epub.js location reports and the saved reading position.
+@MainActor private func visibleWords(in view: WKWebView) async throws -> [String] {
+  try #require(try await view.evaluateJavaScript("""
+    (() => {
+      const result = [];
+      for (const c of rendition.getContents()) {
+        const frame = c.window.frameElement.getBoundingClientRect();
+        for (const [index, p] of c.document.querySelectorAll("p").entries()) {
+          const walker = c.document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            for (const word of node.data.matchAll(/\\S+/g)) {
+              const range = c.document.createRange();
+              range.setStart(node, word.index); range.setEnd(node, word.index + word[0].length);
+              const box = range.getBoundingClientRect();
+              if (box.width && box.left + frame.left >= 0 && box.right + frame.left <= innerWidth + 1 &&
+                  box.top + frame.top >= 0 && box.bottom + frame.top <= innerHeight + 1)
+                result.push([c.sectionIndex, index, word.index, word[0]].join("/"));
+            }
+          }
+        }
+      }
+      return result;
+    })()
+    """) as? [String])
+}
+
 @Suite(.serialized) struct EPUBReaderTests {}
 
 extension EPUBReaderTests {
@@ -60,17 +86,17 @@ extension EPUBReaderTests {
   chapters.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
   try await wait(reader) { reader.position?.chapter == 1 }
   let view = try #require(reader.webView)
-  let originalWidth = defaults.object(forKey: "epubSidebarWidth")
+  let originalWidth = defaults.object(forKey: WorkspaceSplitView.widthKey)
   let originalMargins = defaults.object(forKey: "epubMargins")
   let originalPagination = defaults.object(forKey: "epubPaginated")
   defer {
-    defaults.set(originalWidth, forKey: "epubSidebarWidth")
+    defaults.set(originalWidth, forKey: WorkspaceSplitView.widthKey)
     defaults.set(originalMargins, forKey: "epubMargins")
     defaults.set(originalPagination, forKey: "epubPaginated")
   }
-  reader.resizeSidebar(to: 200)
-  reader.restoreSidebarWidth(500)
-  #expect(reader.sidebarWidth == 200)
+  let split = try #require(descendant(WorkspaceSplitView.self, in: window.contentView) { _ in true })
+  split.resizeSidebar(to: 200)
+  #expect(split.arrangedSubviews[0].frame.width == 200)
   reader.appearanceTab = true
   func marginPicker() -> NSSegmentedControl? {
     descendant(NSSegmentedControl.self, in: window.contentView) { $0.accessibilityLabel() == "Reading margins" }
@@ -92,35 +118,13 @@ extension EPUBReaderTests {
       await rendition.display(c.cfiFromNode(c.document.querySelectorAll("p")[40]));
       """, arguments: [:], in: nil, contentWorld: .page)
     try await Task.sleep(for: .milliseconds(450))
-    // Measure actual visible text, independently of epub.js's reported location.
-    let visibleWords = """
-      (() => {
-        const words = [];
-        for (const c of rendition.getContents()) {
-          const frame = c.window.frameElement.getBoundingClientRect();
-          const paragraphs = Array.from(c.document.querySelectorAll("p"));
-          paragraphs.forEach((p, i) => {
-            const text = p.firstChild;
-            for (const match of text.textContent.matchAll(/\\S+/g)) {
-              const r = c.document.createRange();
-              r.setStart(text, match.index); r.setEnd(text, match.index + match[0].length);
-              const b = r.getBoundingClientRect();
-              if (b.width && b.left + frame.left >= 0 && b.right + frame.left <= innerWidth + 1 &&
-                  b.top + frame.top >= 0 && b.bottom + frame.top <= innerHeight + 1)
-                words.push(c.sectionIndex + "/" + i + "/" + match.index);
-            }
-          });
-        }
-        return words;
-      })()
-      """
     func visible() async throws -> [String] {
       let fitsViewport = try await view.evaluateJavaScript("""
         [rendition.manager.container.getBoundingClientRect().width, innerWidth, rendition.manager.container.getBoundingClientRect().height, innerHeight]
         """) as? [Double]
       let dims = try #require(fitsViewport)
       #expect(abs(dims[0] - dims[1]) < 2 && abs(dims[2] - dims[3]) < 2, "Viewport dimensions \(dims)")
-      return try #require(try await view.evaluateJavaScript(visibleWords) as? [String])
+      return try await visibleWords(in: view)
     }
     let anchor = try #require(try await visible().first)
     let trace = ReflowTrace()
@@ -184,7 +188,8 @@ extension EPUBReaderTests {
   #expect(store.entry(book)?.epubPosition?.chapter == 1)
   let (resumed, second) = try open()
   defer { resumed.close() }
-  #expect(second.sidebarWidth == 200)
+  let reopenedSplit = try #require(descendant(WorkspaceSplitView.self, in: resumed.contentView) { _ in true })
+  #expect(reopenedSplit.arrangedSubviews[0].frame.width == 200)
   try await wait(second) { !second.chapters.isEmpty && second.position?.chapter == 1 }
 }
 
@@ -256,9 +261,26 @@ extension EPUBReaderTests {
     #expect(button.isEnabled)
     #expect(button.sendAction(button.action, to: button.target))
   }
+  func displayedPage() async throws -> Int {
+    try #require(try await view.evaluateJavaScript("rendition.currentLocation().start.displayed.page") as? Int)
+  }
+  func verifyBookProgress(_ reader: EPUBReader, in view: WKWebView) async throws {
+    for _ in 0..<50 where reader.locationLabel == nil { try await Task.sleep(for: .milliseconds(100)) }
+    let position = try #require(reader.position)
+    let numbers = try #require(try await view.callAsyncJavaScript("""
+      const location = book.locations.locationFromCfi(cfi);
+      return [location + 1, book.locations.length(),
+              Math.round(100 * book.locations.percentageFromLocation(location))];
+      """, arguments: ["cfi": position.cfi], in: nil, contentWorld: .page) as? [Int])
+    #expect(reader.locationLabel == "Location \(numbers[0].formatted()) of \(numbers[1].formatted())")
+    #expect(position.percentageLabel == "\(numbers[2])%")
+  }
+  try await verifyBookProgress(reader, in: view)
+  let originalPage = try await displayedPage()
   let original = try await screen()
   try pressChevron("Next screen")
   try await Task.sleep(for: .milliseconds(500))
+  try await verifyBookProgress(reader, in: view)
   let next = try await screen()
   #expect(next != original)
   try pressChevron("Previous screen")
@@ -278,8 +300,10 @@ extension EPUBReaderTests {
   ]
   for (forward, forwardCode, backward, backwardCode) in pairs {
     try await press(forward, forwardCode)
+    #expect(try await displayedPage() == originalPage + 1)
     #expect(try await screen() == next)
     try await press(backward, backwardCode)
+    #expect(try await displayedPage() == originalPage)
     #expect(try await screen() == original)
   }
   // Find keeps its text-editing keys.
@@ -344,14 +368,24 @@ extension EPUBReaderTests {
   defaults.set(true, forKey: "epubPaginated")
   try await Task.sleep(for: .milliseconds(700))
   try await press(.rightArrow, 124)
-  let ahead = try #require(reader.position)
+  let paginatedPassage = try #require(try await visibleWords(in: view).first)
   let session = ReadingSession(readers: [], libraries: app.libraryWindows, frontToBack: [window])
-  reader.flushPosition()
   window.close()
   let (reopenedApp, reopened, resumed, restoredView) = try await restart(session)
-  defer { reopened.close(); withExtendedLifetime(reopenedApp) {} }
-  #expect(resumed.position?.chapter == ahead.chapter)
-  let restored = try await restoredView.evaluateJavaScript("rendition.currentLocation().start.cfi") as? String
-  #expect(restored == ahead.cfi)
+  defer { if reopened.epub != nil { reopened.close() } }
+  #expect(try await visibleWords(in: restoredView).first == paginatedPassage)
+
+  defaults.set(false, forKey: "epubPaginated")
+  try await Task.sleep(for: .milliseconds(700))
+  reopened.makeFirstResponder(restoredView)
+  resumed.nextScreen()
+  try await Task.sleep(for: .milliseconds(400))
+  try await verifyBookProgress(resumed, in: restoredView)
+  let scrollPassage = try #require(try await visibleWords(in: restoredView).first)
+  let scrollSession = ReadingSession(readers: [], libraries: reopenedApp.libraryWindows, frontToBack: [reopened])
+  reopened.close()
+  let (scrollApp, last, _, lastView) = try await restart(scrollSession)
+  defer { last.close(); withExtendedLifetime(scrollApp) {} }
+  #expect(try await visibleWords(in: lastView).first == scrollPassage)
 }
 }

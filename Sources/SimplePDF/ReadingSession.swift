@@ -41,11 +41,11 @@ struct ReadingSession: Codable {
           let stop = reader.currentStop
           return Tab(path: reader.url.path, zoom: reader.canvas.scaleFactor, fitsPage: reader.fitsPage,
                      bookmarks: reader.switcher.selectedSegment == 1, sidebarHidden: reader.split.arrangedSubviews.first?.isHidden == true,
-                     sidebarWidth: reader.split.arrangedSubviews.first?.frame.width, centerPage: stop?.page, centerPoint: stop?.center,
+                     centerPage: stop?.page, centerPoint: stop?.center,
                      revision: reader.renderRevision, readAt: reader.entry.position?.readAt)
         }
         if let epub = (tab as? WorkspaceWindow)?.epub {
-          return Tab(path: epub.url.path, epubAppearance: epub.appearanceTab, sidebarHidden: epub.sidebarHidden, sidebarWidth: epub.sidebarWidth)
+          return Tab(path: epub.url.path, epubAppearance: epub.appearanceTab, sidebarHidden: epub.sidebarHidden)
         }
         if let pending = (tab as? WorkspaceWindow)?.pendingTab { return pending }
         return Tab(shelf: (tab as? WorkspaceWindow)?.libraryPage?.shelf?.rawValue)
@@ -62,6 +62,8 @@ struct ReadingSession: Codable {
   }
 
   @MainActor func restore(in app: App, store: Store) {
+    let selected = groups.compactMap { $0.tabs.indices.contains($0.selected) ? $0.tabs[$0.selected] : nil }
+    WorkspaceSplitView.migrateLegacyWidth(from: selected + groups.flatMap(\.tabs))
     app.assemblingSession = true
     var front: WorkspaceWindow?
     for group in groups.reversed() {

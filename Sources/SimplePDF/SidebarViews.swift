@@ -85,7 +85,7 @@ final class ThumbnailCell: NSView {
   }
 }
 
-private final class SidebarPane: NSVisualEffectView {
+private final class SidebarPane: NSView {
   let scroll = NSScrollView()
   weak var header: NSView?
   weak var footer: NSView?
@@ -103,10 +103,8 @@ private final class SidebarPane: NSVisualEffectView {
 }
 
 extension Sidebar {
-  func pane(switcher: NSSegmentedControl) -> NSView {
+  func pane(modeControl surface: WorkspaceModeControl) -> NSView {
     let pane = SidebarPane()
-    pane.material = .sidebar
-    pane.blendingMode = .behindWindow
     let scroll = pane.scroll
     scroll.automaticallyAdjustsContentInsets = false
     scroll.hasVerticalScroller = true
@@ -130,16 +128,6 @@ extension Sidebar {
     addButton.bezelStyle = .accessoryBarAction
     addButton.isBordered = false
 
-    switcher.font = InterfaceFont.action
-    switcher.segmentDistribution = .fillEqually
-    let modes = NSStackView(views: [switcher])
-    modes.spacing = 4
-    switcher.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    let header = NSStackView(views: [modes, searchField])
-    header.orientation = .vertical
-    header.alignment = .centerX
-    header.spacing = 5
-    let surface = ReaderToolbarSurface(content: header, inset: 5, fillsWidth: true)
     headerSurface = surface
     searchField.isHidden = !bookmarks
     emptyMessage.isHidden = true
@@ -170,8 +158,6 @@ extension Sidebar {
       surface.topAnchor.constraint(equalTo: pane.safeAreaLayoutGuide.topAnchor, constant: 6),
       surface.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 6),
       surface.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -6),
-      modes.widthAnchor.constraint(equalTo: header.widthAnchor),
-      searchField.widthAnchor.constraint(equalTo: header.widthAnchor),
       emptyMessage.centerXAnchor.constraint(equalTo: pane.centerXAnchor),
       emptyMessage.centerYAnchor.constraint(equalTo: pane.centerYAnchor),
       footer.leadingAnchor.constraint(equalTo: surface.leadingAnchor),

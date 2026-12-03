@@ -61,3 +61,53 @@ import Testing
   #expect(independent.libraryPage?.shelf == .recent)
   #expect(independent.tabbedWindows?.contains(tab) != true)
 }
+
+@Test @MainActor func sharedSidebarTracksDividerAcrossWindows() throws {
+  _ = NSApplication.shared
+  let previous = defaults.object(forKey: WorkspaceSplitView.widthKey)
+  defer { defaults.set(previous, forKey: WorkspaceSplitView.widthKey) }
+  defaults.set(210, forKey: WorkspaceSplitView.widthKey)
+  func descendant<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+    if let match = view as? T { return match }
+    for child in view.subviews {
+      if let match = descendant(type, in: child) { return match }
+    }
+    return nil
+  }
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = Store(directory: directory)
+  let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("Fixtures")
+  let reader = try Reader(url: fixtures.appendingPathComponent("preservation/base.pdf"), store: store)
+  defer { reader.close() }
+  let book = App.shared.showLibraryTab(in: nil, store: store)
+  defer { book.close() }
+  book.libraryPage?.open(fixtures.appendingPathComponent("river-guide.epub"))
+  let bookContent = try #require(book.contentView)
+  bookContent.layoutSubtreeIfNeeded()
+  let epub = try #require(descendant(WorkspaceSplitView.self, in: bookContent))
+  let library = App.shared.showLibraryTab(in: nil, store: store)
+  defer { library.close() }
+  let root = try #require(library.contentView)
+  root.layoutSubtreeIfNeeded()
+  let split = try #require(descendant(WorkspaceSplitView.self, in: root))
+  let mode = try #require(descendant(WorkspaceModeControl.self, in: root))
+  #expect(mode.segments.label(forSegment: 0) == "Thumbnails")
+  #expect(mode.segments.frame.width > 100)
+  #expect(mode.segments.frame.height > 12)
+  #expect(library.toolbar?.items.contains { $0.label == "Open File…" } == true)
+  #expect(split.arrangedSubviews[0].frame.width == 210)
+
+  reader.split.sidebarHidden = true
+  split.resizeSidebar(to: 242)
+  let width = split.arrangedSubviews[0].frame.width
+  #expect(width == 242)
+  #expect(defaults.double(forKey: WorkspaceSplitView.widthKey) == 242)
+  #expect(epub.arrangedSubviews[0].frame.width == width)
+  reader.split.sidebarHidden = false
+  #expect(abs(reader.split.arrangedSubviews[0].frame.width - width) < 0.5)
+  reader.window?.setContentSize(CGSize(width: 720, height: 420))
+  reader.split.layoutSubtreeIfNeeded()
+  #expect(abs(reader.split.arrangedSubviews[0].frame.width - width) < 0.5)
+}

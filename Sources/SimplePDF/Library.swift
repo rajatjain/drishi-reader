@@ -51,7 +51,6 @@ struct LibraryView: View {
   @ObservedObject private var model = App.shared.model
   @ObservedObject var drive = Drive.shared
   @AppStorage("recentsShowsThumbnails") private var showsThumbnails = true
-  @AppStorage("material") private var material = "Follow macOS"
   private var search: String { page.search }
 
   var rows: [FileRow] {
@@ -89,18 +88,9 @@ struct LibraryView: View {
   }
   func matches(_ s: String) -> Bool { search.isEmpty || s.localizedCaseInsensitiveContains(search) }
   var body: some View {
-    HSplitView {
-      if !page.sidebarHidden {
-        ZStack(alignment: .topLeading) {
-          navigationList.scrollContentBackground(.hidden)
-            .contentMargins(.top, 42, for: .scrollContent)
-          Text("Library").font(Font(InterfaceFont.action))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(ReaderControlBackground(material: material)).padding(6)
-        }.background(SidebarBackdrop())
-          .frame(minWidth: 155, idealWidth: 228, maxWidth: 400)
-      }
+    WorkspaceSidebar(hidden: page.sidebarHidden) {
+      navigationList.scrollContentBackground(.hidden)
+    } detail: {
       fileList
     }
     .onChange(of: page.search) { _, value in (page.window?.toolbar as? WorkspaceToolbar)?.syncSearch(value) }
@@ -134,18 +124,11 @@ struct LibraryView: View {
   private var fileList: some View {
     let rows = self.rows
     return VStack(alignment: .leading, spacing: 0) {
-      HStack {
-        if page.shelf == .recent {
-          Picker("Recents view", selection: $showsThumbnails) {
-            Text("Thumbnails").tag(true)
-            Text("List").tag(false)
-          }.pickerStyle(.segmented).labelsHidden().fixedSize()
-        }
-        Spacer()
-        Button("Open File…", systemImage: "folder") { App.shared.pick() }
-          .font(Font(InterfaceFont.action))
-      }.padding(.horizontal, 20).padding(.vertical, 10)
-      Divider()
+      if page.shelf == .recent {
+        WorkspaceModePicker(labels: ["Thumbnails", "List"], label: "Recents view",
+                            secondSelected: Binding(get: { !showsThumbnails }, set: { showsThumbnails = !$0 }))
+          .fixedSize().padding(6)
+      }
       if page.shelf == .drive && drive.credentials == nil {
         DriveSignIn(inLibrary: true).frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if rows.isEmpty {
@@ -234,7 +217,7 @@ struct SettingsView: View {
         Picker("PDF page layout", selection: $layout) {
           ForEach(["Continuous scroll", "Single page"], id: \.self) { Text($0) }
         }
-        Picker("PDF and EPUB reading controls", selection: $alwaysShowToolbar) {
+        Picker("PDF and EPUB reading controls", selection: Binding(get: { alwaysShowToolbar }, set: App.shared.setAlwaysShowReadingControls)) {
           Text("Automatically hide after 5 seconds").tag(false)
           Text("Always show").tag(true)
         }
@@ -267,7 +250,6 @@ struct SettingsView: View {
         if !drive.status.isEmpty { Text(drive.status).font(Font(InterfaceFont.secondary)) }
       }.tabItem { Label("Google Drive", systemImage: "externaldrive") }
     }.font(Font(InterfaceFont.body)).formStyle(.grouped).padding(12).frame(width: 480, height: 300)
-      .onChange(of: alwaysShowToolbar) { _, _ in App.shared.readers.forEach { $0.readingPane.reveal() } }
       .onChange(of: zoom) { _, _ in App.shared.readers.forEach { $0.applyDefaultZoom() } }
       .onChange(of: layout) { _, _ in App.shared.readers.forEach { $0.applyLayout() } }
       .onChange(of: matchDockPalette) { _, _ in App.shared.appearance() }

@@ -111,6 +111,25 @@ import Testing
   }
 }
 
+@MainActor @Test func viewMenuTogglesReadingControlPreference() throws {
+  let app = NSApplication.shared
+  let previousMenu = app.mainMenu
+  let key = "alwaysShowReadingToolbar"
+  let previousValue = defaults.object(forKey: key)
+  defer { defaults.set(previousValue, forKey: key); app.mainMenu = previousMenu }
+  App.shared.menu()
+  let view = try #require(app.mainMenu?.item(withTitle: "View")?.submenu)
+  let item = try #require(view.item(withTitle: "Always Show Reading Controls"))
+  for enabled in [true, false] {
+    App.shared.setAlwaysShowReadingControls(enabled)
+    view.update()
+    #expect(item.state == (enabled ? NSControl.StateValue.on : .off))
+    #expect(app.sendAction(item.action!, to: item.target, from: item))
+    #expect(defaults.bool(forKey: key) == !enabled)
+    #expect(item.state == (enabled ? NSControl.StateValue.off : .on))
+  }
+}
+
 @MainActor @Test func navigationRestoresLocationAfterScrollingAndBranching() async throws {
   _ = NSApplication.shared
   let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -573,4 +592,31 @@ import Testing
   #expect(host.rootView.result == "No matches")
   host.rootView.close()
   #expect(host.superview == nil)
+}
+
+@MainActor @Test func pdfToolbarHidesAfterTrackingAreaReplacementWithoutAnExit() async throws {
+  _ = NSApplication.shared
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let store = Store(directory: directory)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let file = directory.appendingPathComponent("Toolbar.pdf")
+  let pdf = PDFDocument()
+  pdf.insert(PDFPage(), at: 0)
+  try #require(pdf.write(to: file))
+  let reader = try Reader(url: file, store: store)
+  defer { reader.close() }
+  let window = try #require(reader.window)
+  let pane = reader.readingPane
+  // Put the toolbar away from the real pointer without moving it.
+  let pointer = NSEvent.mouseLocation
+  window.setFrameOrigin(NSPoint(x: pointer.x + 200, y: pointer.y + 200))
+  window.contentView?.layoutSubtreeIfNeeded()
+  pane.updateToolbarHover(inside: true)
+  #expect(!pane.controls.isHidden)
+  pane.updateTrackingAreas()  // No mouseExited event from the removed area.
+  try await Task.sleep(for: .seconds(3))
+  #expect(!pane.controls.isHidden)
+  pane.updateTrackingAreas()  // Must keep the first deadline.
+  try await Task.sleep(for: .seconds(3))
+  #expect(pane.controls.isHidden)
 }

@@ -3,7 +3,7 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-@MainActor final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
+@MainActor final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
   static let shared = App()
   let update = InstalledUpdate()
   var iconName: String?
@@ -153,7 +153,6 @@ import UniformTypeIdentifiers
         let store = window.pendingStore ?? window.libraryPage?.store ?? .shared
         let epub = EPUBReader(url: url.standardizedFileURL, store: store)
         epub.appearanceTab = sessionTab?.epubAppearance ?? false
-        epub.restoreSidebarWidth(sessionTab?.sidebarWidth)
         epub.sidebarHidden = sessionTab?.sidebarHidden ?? false
         window.cancelPendingLoad()
         window.pendingTab = nil
@@ -213,7 +212,7 @@ import UniformTypeIdentifiers
       var state = PreviewState(revision: revision, page: position?.page ?? 0, x: position?.x ?? 0, y: position?.y ?? 1,
         zoom: zoom, fit: tab.fitsPage == true, hiddenSidebar: tab.sidebarHidden == true,
         dark: w.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
-        layout: defaults.string(forKey: "layout") ?? "Continuous scroll", sidebarWidth: tab.sidebarWidth ?? 228, windowSize: w.frame.size,
+        layout: defaults.string(forKey: "layout") ?? "Continuous scroll", sidebarWidth: WorkspaceSplitView.preferredWidth, windowSize: w.frame.size,
         backingScale: w.backingScaleFactor)
       state.setCenter(page: tab.centerPage, point: tab.centerPoint)
       w.previewLoad = Task {
@@ -327,6 +326,24 @@ import UniformTypeIdentifiers
     settingsWindow?.makeKeyAndOrderFront(nil)
   }
   @objc func sync() { Drive.shared.manual() }
+  func setAlwaysShowReadingControls(_ value: Bool) {
+    defaults.set(value, forKey: "alwaysShowReadingToolbar")
+    readers.forEach { $0.readingPane.reveal() }
+  }
+
+  @objc func toggleReadingControls(_ sender: NSMenuItem) {
+    let enabled = !defaults.bool(forKey: "alwaysShowReadingToolbar")
+    setAlwaysShowReadingControls(enabled)
+    sender.state = enabled ? .on : .off
+  }
+
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    if item.action == #selector(toggleReadingControls(_:)) {
+      item.state = defaults.bool(forKey: "alwaysShowReadingToolbar") ? .on : .off
+    }
+    return true
+  }
+
   func menu() {
     let bar = NSMenu()
     func group(_ name: String) -> NSMenu {
@@ -374,6 +391,7 @@ import UniformTypeIdentifiers
       ("Forward in Reading History", #selector(Reader.historyForward), ""),
       ("Go to Page…", #selector(Reader.goPage), "g"),
     ] { view.addItem(menuItem(s, sel, k)) }
+    view.insertItem(menuItem("Always Show Reading Controls", #selector(toggleReadingControls(_:)), target: self), at: 1)
     let tools = group("Tools")
     for (s, sel) in [
       ("Highlight Selection", #selector(Reader.highlight)),

@@ -5,16 +5,6 @@ final class EPUBHostingController: NSHostingController<EPUBReadingView> {
   @objc func toggleSidebar() { rootView.reader.sidebarHidden.toggle() }
 }
 
-struct SidebarBackdrop: NSViewRepresentable {
-  func makeNSView(context: Context) -> NSVisualEffectView {
-    let effect = NSVisualEffectView()
-    effect.material = .sidebar
-    effect.blendingMode = .behindWindow
-    return effect
-  }
-  func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
 // Place SwiftUI controls above the same glass or solid bezel used by PDF sidebar controls.
 struct ReaderControlBackground: NSViewRepresentable {
   let material: String
@@ -35,7 +25,6 @@ struct EPUBReadingView: View {
   @AppStorage("epubSize") private var size = 20
   @AppStorage("epubAlignment") private var alignment = "publisher"
   @AppStorage("epubMargins") private var margins = "Regular"
-  @ViewState private var dragStartWidth: CGFloat?
   @AppStorage("epubPaginated") private var paginated = false
   @AppStorage("alwaysShowReadingToolbar") private var alwaysShow = false
   @ViewState private var controlsVisible = true
@@ -43,89 +32,57 @@ struct EPUBReadingView: View {
   @ViewState private var visibilityGeneration = 0
 
   var body: some View {
-    VStack(spacing: 0) {
-      HStack(spacing: 0) {
-        if !reader.sidebarHidden {
-          ZStack(alignment: .top) {
-            if reader.appearanceTab {
-              appearance
-            } else {
-              EPUBChapterList(reader: reader)
-            }
-            Picker("Sidebar", selection: $reader.appearanceTab) {
-              Text("Contents").tag(false)
-              Text("Appearance").tag(true)
-            }.pickerStyle(.segmented).labelsHidden().font(Font(InterfaceFont.action))
-              .padding(5).background(ReaderControlBackground(material: material)).padding(6)
-          }.frame(width: reader.sidebarWidth)
-            .background {
-              SidebarBackdrop().overlay {
-                if let colors = palettes[palette] {
-                  Color(nsColor: color(colors.sidebar[scheme == .dark ? 1 : 0])).opacity(sidebarTintOpacity)
-                }
-              }
-            }
-          Divider()
-            .overlay {
-              Color.clear.frame(width: 9).contentShape(Rectangle())
-                .onHover { inside in
-                  if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-                }
-                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                  .onChanged { drag in
-                    let start = dragStartWidth ?? reader.sidebarWidth
-                    dragStartWidth = start
-                    reader.resizeSidebar(to: start + drag.translation.width)
-                  }.onEnded { _ in dragStartWidth = nil })
-            }
-            .accessibilityElement().accessibilityLabel("Sidebar width")
-            .accessibilityValue("\(Int(reader.sidebarWidth)) points")
-            .accessibilityAdjustableAction { direction in
-              reader.resizeSidebar(to: reader.sidebarWidth + (direction == .increment ? 8 : -8))
-            }
-            .zIndex(1)
+    WorkspaceSidebar(hidden: reader.sidebarHidden) {
+      VStack(spacing: 0) {
+        WorkspaceModePicker(labels: ["Contents", "Appearance"], label: "EPUB sidebar",
+                            secondSelected: $reader.appearanceTab).padding(6)
+        if reader.appearanceTab {
+          appearance
+        } else {
+          EPUBChapterList(reader: reader)
         }
-        VStack(spacing: 0) {
-          if reader.showFind {
-            DocumentFindBar(result: reader.matches, search: { reader.call("findText", $0) },
-              step: { reader.call("stepMatch", $0) }, close: { reader.showFind = false })
-              .onDisappear { reader.call("clearFind"); reader.matches = "" }
-          }
-          ZStack {
-            EPUBCanvas(reader: reader)
-              .padding(.horizontal, reader.fixedLayout ? 0 : marginInset)
-              .background(Color(nsColor: color(pageColor)))
-            if let error = reader.error {
-              ContentUnavailableView("Couldn’t read EPUB", systemImage: "book.closed",
-                                     description: Text(error)).background(.background)
-            } else if reader.chapters.isEmpty {
-              ProgressView("Opening EPUB…")
-            }
-          }.overlay(alignment: .bottom) {
-            if !reader.chapters.isEmpty {
-            HStack(spacing: 16) {
-              EPUBPageButton(reader: reader, forward: false).frame(width: ReaderToolbarSurface.buttonWidth, height: ReaderToolbarSurface.buttonHeight)
-              Text((paginated ? reader.pageLabel : nil) ?? reader.position?.label ?? "Opening…").monospacedDigit()
-              EPUBPageButton(reader: reader, forward: true).frame(width: ReaderToolbarSurface.buttonWidth, height: ReaderToolbarSurface.buttonHeight)
-            }.buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 6)
-              .background(ReaderControlBackground(material: material))
-              .opacity(controlsVisible ? 1 : 0)
-              .accessibilityHidden(!controlsVisible)
-              .padding(12).contentShape(Rectangle())
-              .onHover { inside in
-                hovering = inside
-                controlsVisible = true
-                visibilityGeneration += 1
-              }
-              .task(id: visibilityGeneration) {
-                guard !alwaysShow, !hovering else { return }
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                controlsVisible = false
-              }
-            }
-          }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
       }
+    } detail: {
+      VStack(spacing: 0) {
+        if reader.showFind {
+          DocumentFindBar(result: reader.matches, search: { reader.call("findText", $0) },
+            step: { reader.call("stepMatch", $0) }, close: { reader.showFind = false })
+            .onDisappear { reader.call("clearFind"); reader.matches = "" }
+        }
+        ZStack {
+          EPUBCanvas(reader: reader)
+            .padding(.horizontal, reader.fixedLayout ? 0 : marginInset)
+            .background(Color(nsColor: color(pageColor)))
+          if let error = reader.error {
+            ContentUnavailableView("Couldn’t read EPUB", systemImage: "book.closed",
+                                   description: Text(error)).background(.background)
+          } else if reader.chapters.isEmpty {
+            ProgressView("Opening EPUB…")
+          }
+        }.overlay(alignment: .bottom) {
+          if !reader.chapters.isEmpty {
+          HStack(spacing: 16) {
+            EPUBPageButton(reader: reader, forward: false).frame(width: ReaderToolbarSurface.buttonWidth, height: ReaderToolbarSurface.buttonHeight)
+            readingStatus.monospacedDigit()
+            EPUBPageButton(reader: reader, forward: true).frame(width: ReaderToolbarSurface.buttonWidth, height: ReaderToolbarSurface.buttonHeight)
+          }.buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 6)
+            .background(ReaderControlBackground(material: material))
+            .opacity(controlsVisible ? 1 : 0)
+            .accessibilityHidden(!controlsVisible)
+            .padding(12).contentShape(Rectangle())
+            .onHover { inside in
+              hovering = inside
+              controlsVisible = true
+              visibilityGeneration += 1
+            }
+            .task(id: visibilityGeneration) {
+              guard !alwaysShow, !hovering else { return }
+              do { try await Task.sleep(for: .seconds(5)) } catch { return }
+              controlsVisible = false
+            }
+          }
+        }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }.frame(minWidth: 680, minHeight: 420)
     .onChange(of: [font, String(size), alignment, palette, scheme == .dark ? "dark" : "light"], initial: true) {
       reader.settings = ["font": font, "size": size, "alignment": alignment,
@@ -144,6 +101,23 @@ struct EPUBReadingView: View {
     }
   }
 
+  @ViewBuilder private var readingStatus: some View {
+    if let position = reader.position {
+      let chapter = (paginated ? reader.pageLabel : nil) ?? "Chapter \(position.chapter + 1)"
+      let progress = [reader.locationLabel, position.percentageLabel].compactMap { $0 }.joined(separator: " · ")
+      let status = "\(chapter) · \(progress)"
+      ViewThatFits(in: .horizontal) {
+        Text(status).fixedSize()
+        VStack(spacing: 2) {
+          Text(chapter)
+          Text(progress)
+        }.multilineTextAlignment(.center)
+      }.accessibilityElement(children: .ignore).accessibilityLabel(status)
+    } else {
+      Text("Opening…")
+    }
+  }
+
   private var marginInset: CGFloat {
     switch margins {
     case "Narrow": return 0
@@ -154,11 +128,6 @@ struct EPUBReadingView: View {
 
   private var pageColor: String {
     palettes[palette]?.surface[scheme == .dark ? 1 : 0] ?? (scheme == .dark ? "#20231f" : "#fffefa")
-  }
-
-  private var sidebarTintOpacity: Double {
-    if #available(macOS 26, *), material != "Regular" { return 0.32 }
-    return 1
   }
 
   private var appearance: some View {
@@ -194,7 +163,6 @@ struct EPUBReadingView: View {
         Text("This book uses a fixed page layout.").font(.caption).foregroundStyle(.secondary)
       }
     }.formStyle(.grouped).scrollContentBackground(.hidden)
-      .contentMargins(.top, 42, for: .scrollContent)
   }
 }
 
@@ -315,7 +283,6 @@ private struct EPUBChapterList: NSViewRepresentable {
     scroll.autohidesScrollers = true
     scroll.drawsBackground = false
     scroll.automaticallyAdjustsContentInsets = false
-    scroll.contentInsets = NSEdgeInsets(top: 42, left: 0, bottom: 0, right: 0)
     scroll.documentView = table
     return scroll
   }
