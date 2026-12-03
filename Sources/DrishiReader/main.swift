@@ -410,6 +410,19 @@ import UniformTypeIdentifiers
 MainActor.assumeIsolated {
   let app = NSApplication.shared
   app.setActivationPolicy(.regular)
+  do {
+    guard NSRunningApplication.runningApplications(withBundleIdentifier: StorageMigration.previousID).isEmpty else {
+      throw Failure("Quit the earlier SimplePDF or Drishi Reader app before opening this version.")
+    }
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    try StorageMigration.migrateLibrary(in: support)
+    if Bundle.main.bundleIdentifier == StorageMigration.preferencesID {
+      try StorageMigration.migratePreferences(defaults, from: StorageMigration.previousID, to: StorageMigration.preferencesID)
+    }
+  } catch {
+    alert(error)
+    exit(EXIT_FAILURE)
+  }
   app.delegate = App.shared
   app.run()
 }

@@ -11,7 +11,7 @@ Scripts/build-app.sh
 open "$HOME/Applications/Drishi Reader.app"
 ```
 
-Keep the existing SimplePDF library in place when upgrading. Launch Drishi Reader from its new bundle path after installation.
+Quit older builds before opening Drishi Reader. On first launch it moves the SimplePDF library into the Drishi Reader folder and transfers settings to the new preferences domain. Libraries with cached Drive files keep a compatibility link for saved file paths.
 
 The script installs the app in `~/Applications`. To retain a consistent signing identity across installs, put your code-signing certificate name or fingerprint on one line in `.signing-identity` at the repository root. Git ignores this machine-local file. With no file, builds use ad-hoc signing. If a configured certificate is unavailable, signing fails before the installer replaces the app.
 
@@ -47,7 +47,7 @@ The app opens Google’s sign-in page using a loopback callback and PKCE. It sto
 
 ## Offline and sync behavior
 
-The bundle identifier, Keychain service, and PDF annotation identifiers retain their original names for compatibility. The local library lives under `~/Library/Application Support/SimplePDF`. Drive documents have a working PDF, a baseline, and sync metadata in separate directories keyed by account and Drive file ID. A saved working file that differs from its baseline is a durable pending upload. The app checks open Drive documents periodically and retries pending work on launch and while running.
+Preferences use `app.drishi.reader`. The existing Drive Keychain service and PDF annotation identifiers are preserved. The local library lives under `~/Library/Application Support/Drishi Reader`. Drive documents have a working PDF, a baseline, and sync metadata in separate directories keyed by account and Drive file ID. A saved working file that differs from its baseline is a durable pending upload. The app checks open Drive documents periodically and retries pending work on launch and while running.
 
 Before uploading to a real PDF, the app tests a deliberately stale write on a temporary file in its private app-data folder. The server must reject the upload with HTTP 412. Uploads of actual documents use the ETag returned by the Drive v2 files resource. If the server ignores the condition, the app preserves the local edit and reports the issue. Use **Google Drive → Refresh** or **File → Sync Now** to retry.
 

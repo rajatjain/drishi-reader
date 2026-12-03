@@ -68,7 +68,7 @@ final class Store {
     folder =
       directory
       ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("SimplePDF")
+      .appendingPathComponent(StorageMigration.libraryName)
     queue.sync {
       do { try connect() } catch { lastError = error.localizedDescription }
       let files =

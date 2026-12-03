@@ -179,8 +179,15 @@ struct SyncState: Codable {
     }
   }
   func localURL(_ id: String, _ account: String) -> URL {
-    store.folder.appendingPathComponent("Drive").appendingPathComponent(digest(Data(account.utf8)))
+    let copy = store.folder.appendingPathComponent("Drive").appendingPathComponent(digest(Data(account.utf8)))
       .appendingPathComponent(digest(Data(id.utf8))).appendingPathComponent("document.pdf")
+    // Keep the original record key for Drive files indexed before the library moved.
+    let legacy = store.folder.deletingLastPathComponent().appendingPathComponent("SimplePDF")
+      .appendingPathComponent(String(copy.path.dropFirst(store.folder.path.count + 1)))
+    if store.entry(legacy) != nil, legacy.resolvingSymlinksInPath() == copy.resolvingSymlinksInPath() {
+      return legacy
+    }
+    return copy
   }
   func baseURL(_ url: URL) -> URL {
     url.deletingLastPathComponent().appendingPathComponent("baseline.pdf")

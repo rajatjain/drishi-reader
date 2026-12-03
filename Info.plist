@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>app.simplepdf.reader</string>
+<key>CFBundleIdentifier</key><string>app.drishi.reader</string>
 <key>CFBundleDisplayName</key><string>Drishi Reader</string>
 <key>CFBundleName</key><string>Drishi Reader</string>
 <key>CFBundleIconFile</key><string>CobaltSpread</string>
