@@ -6,7 +6,22 @@ import Security
 struct Client: Codable {
   let client_id: String
   let client_secret: String?
-  var simplepdf_delta_deployment: String? = nil
+  var drishi_reader_delta_deployment: String? = nil
+
+  enum CodingKeys: String, CodingKey {
+    case client_id, client_secret, drishi_reader_delta_deployment
+  }
+}
+
+extension Client {
+  init(from decoder: Decoder) throws {
+    enum Legacy: String, CodingKey { case simplepdf_delta_deployment }
+    let fields = try decoder.container(keyedBy: CodingKeys.self)
+    client_id = try fields.decode(String.self, forKey: .client_id)
+    client_secret = try fields.decodeIfPresent(String.self, forKey: .client_secret)
+    drishi_reader_delta_deployment = try fields.decodeIfPresent(String.self, forKey: .drishi_reader_delta_deployment)
+      ?? decoder.container(keyedBy: Legacy.self).decodeIfPresent(String.self, forKey: .simplepdf_delta_deployment)
+  }
 }
 struct Credentials: Codable {
   let client: Client
@@ -18,24 +33,47 @@ enum Vault {
     var q = query
     q[kSecReturnData as String] = true
     var out: CFTypeRef?
-    guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data
-    else { return nil }
-    return try? JSONDecoder().decode(Credentials.self, from: data)
+    var status = SecItemCopyMatching(q as CFDictionary, &out)
+    let useLegacy = status == errSecItemNotFound
+    if useLegacy {
+      q[kSecAttrService as String] = legacyService
+      status = SecItemCopyMatching(q as CFDictionary, &out)
+    }
+    guard status == errSecSuccess, let data = out as? Data,
+          let credentials = try? JSONDecoder().decode(Credentials.self, from: data) else { return nil }
+    if useLegacy {
+      // Copy only when absent. Keep the original usable if Keychain declines the migration.
+      _ = add(data)
+    }
+    return credentials
   }
+  static let legacyService = "app.simplepdf.drive"
+
+  static func remove() {
+    var old = query
+    old[kSecAttrService as String] = legacyService
+    SecItemDelete(old as CFDictionary)
+    SecItemDelete(query as CFDictionary)
+  }
+
   static var query: [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "app.simplepdf.drive", kSecAttrAccount as String: "oauth",
+      kSecAttrService as String: "app.drishi.reader.drive", kSecAttrAccount as String: "oauth",
     ]
   }
+  private static func add(_ data: Data) -> OSStatus {
+    var item = query
+    item[kSecValueData as String] = data
+    item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    return SecItemAdd(item as CFDictionary, nil)
+  }
+
   static func put(_ value: Credentials) throws {
     let data = try JSONEncoder().encode(value)
     let status = SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
     if status == errSecItemNotFound {
-      var q = query
-      q[kSecValueData as String] = data
-      q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-      guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else {
+      guard add(data) == errSecSuccess else {
         throw Failure("Could not store the Drive login in Keychain.")
       }
     } else if status != errSecSuccess {
@@ -86,7 +124,7 @@ enum Vault {
               "code_challenge": challenge, "code_challenge_method": "S256", "state": self.expected,
               "scope":
                 "https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/drive.appdata"
-                + (client.simplepdf_delta_deployment == nil
+                + (client.drishi_reader_delta_deployment == nil
                   ? "" : " https://www.googleapis.com/auth/script.external_request"),
               "access_type": "offline", "prompt": "consent",
             ]

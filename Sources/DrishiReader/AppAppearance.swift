@@ -36,13 +36,17 @@ enum DockArtwork {
 @MainActor final class InstalledUpdate: ObservableObject {
   @Published private(set) var ready = false
   let bundleURL = Bundle.main.bundleURL
-  private let runningID = Bundle.main.object(forInfoDictionaryKey: "SimplePDFBuildID") as? String
+  private let runningID = InstalledUpdate.buildID(Bundle.main.infoDictionary ?? [:])
   private var timer: Timer?
+
+  private static func buildID(_ info: [String: Any]) -> String? {
+    info["DrishiReaderBuildID"] as? String ?? info["SimplePDFBuildID"] as? String
+  }
 
   static func isReplacement(_ plist: Data, runningID: String, identifier: String) -> Bool {
     guard let info = (try? PropertyListSerialization.propertyList(from: plist, format: nil)) as? [String: Any],
           info["CFBundleIdentifier"] as? String == identifier,
-          let id = info["SimplePDFBuildID"] as? String, !id.isEmpty else { return false }
+          let id = buildID(info), !id.isEmpty else { return false }
     return id != runningID
   }
   func check() {

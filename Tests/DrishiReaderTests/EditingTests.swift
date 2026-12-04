@@ -20,13 +20,14 @@ private func document(_ colors: [NSColor]) throws -> PDFDocument {
     fitted(.init(width: 400, height: 200), in: .init(x: 0, y: 0, width: 300, height: 400))
       == .init(x: 0, y: 125, width: 300, height: 150))
 }
-@Test func mergeAfterPageInsertion() throws {
+@Test(arguments: [objectID.rawValue, "/SimplePDFID"])
+func mergeAfterPageInsertion(annotationKey: String) throws {
   let doc = try document([.red])
   let bytes = try #require(doc.dataRepresentation())
   let p = try #require(doc.page(at: 0))
   let a = PDFAnnotation(
     bounds: .init(x: 30, y: 40, width: 50, height: 10), forType: .highlight, withProperties: nil)
-  a.setValue("first", forAnnotationKey: objectID)
+  a.setValue("first", forAnnotationKey: PDFAnnotationKey(rawValue: annotationKey))
   p.addAnnotation(a)
   let local = try #require(doc.dataRepresentation())
   let remote = try document([.blue, .red])
@@ -34,7 +35,7 @@ private func document(_ colors: [NSColor]) throws -> PDFDocument {
   let remoteBytes = try #require(remote.dataRepresentation())
   let lp = PDFDocument(data: local)!.page(at: 0)!
   let rp = PDFDocument(data: remoteBytes)!.page(at: 1)!
-  #expect(lp.annotations.first?.value(forAnnotationKey: objectID) as? String == "first")
+  #expect(lp.annotations.first?.readerObjectID == "first")
   #expect(Merge.visualKey(lp) == Merge.visualKey(rp))
   let merged = try #require(Merge.replay(journal, local: local, remote: remoteBytes))
   #expect(PDFDocument(data: merged)?.page(at: 1)?.annotations.count == 1)

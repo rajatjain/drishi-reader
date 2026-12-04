@@ -19,7 +19,9 @@ trap 'rm -rf "$staging"' EXIT
 app="$staging/Drishi Reader.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Info.plist "$app/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Add :SimplePDFBuildID string $(uuidgen)" "$app/Contents/Info.plist"
+build_id=$(uuidgen)
+/usr/libexec/PlistBuddy -c "Add :DrishiReaderBuildID string $build_id" "$app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :SimplePDFBuildID string $build_id" "$app/Contents/Info.plist"
 cp "$bin/DrishiReader" "$app/Contents/MacOS/"
 ditto "$bin/DrishiReader_DrishiReader.bundle" "$app/Contents/Resources/DrishiReader_DrishiReader.bundle"
 swift Scripts/make-icon.swift Artwork/DrishiReader.icon "$app/Contents/Resources/CobaltSpread.icns" \

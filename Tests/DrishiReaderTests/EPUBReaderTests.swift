@@ -247,7 +247,7 @@ extension EPUBReaderTests {
   defer { try? FileManager.default.removeItem(at: directory) }
   let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     .appendingPathComponent("Fixtures/river-guide.epub")
-  let source = ProcessInfo.processInfo.environment["SIMPLEPDF_TEST_EPUB"].map(URL.init(fileURLWithPath:)) ?? fixture
+  let source = (ProcessInfo.processInfo.environment["DRISHI_READER_TEST_EPUB"] ?? ProcessInfo.processInfo.environment["SIMPLEPDF_TEST_EPUB"]).map(URL.init(fileURLWithPath:)) ?? fixture
   let saved = source == fixture ? EPUBPosition(cfi: "epubcfi(/6/4!/4/4/1:0)", revision: digest(try Data(contentsOf: fixture)),
     chapter: 1, progress: 0.5, readAt: 1) : try #require(Store.shared.entry(source)?.epubPosition)
   let file = directory.appendingPathComponent("Resume.epub")

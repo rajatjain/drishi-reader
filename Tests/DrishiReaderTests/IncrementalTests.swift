@@ -59,7 +59,7 @@ enum TransferCase: CaseIterable { case direct, delta, largeDelta, largeDirect, u
   let origin = URL(string: "http://127.0.0.1:\(port)/")!
   let creds = Credentials(
     client: Client(
-      client_id: "fixture", client_secret: nil, simplepdf_delta_deployment: delta ? "fixture" : nil),
+      client_id: "fixture", client_secret: nil, drishi_reader_delta_deployment: delta ? "fixture" : nil),
     refresh: "fixture", account: "fixture"
   )
   let session = URLSession(configuration: .ephemeral)

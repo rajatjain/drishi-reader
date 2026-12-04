@@ -133,7 +133,7 @@ pub(super) fn add(
     let mark = d.new_document.add_object(dictionary!{
         "Type"=>"Annot","Subtype"=>Object::Name(style.subtype.into_bytes()),"Rect"=>nums(&rect),
         "QuadPoints"=>nums(&points),"C"=>nums(&style.color),"F"=>4,"P"=>p,"AP"=>dictionary!{"N"=>ap},
-        "NM"=>Object::string_literal(id.as_bytes()),"SimplePDFID"=>Object::string_literal(id.as_bytes())
+        "NM"=>Object::string_literal(id.as_bytes()),"DrishiReaderID"=>Object::string_literal(id.as_bytes())
     });
     objects::attach(d, p, mark)
 }

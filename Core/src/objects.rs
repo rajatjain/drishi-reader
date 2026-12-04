@@ -433,7 +433,8 @@ pub(super) fn attach(
     Ok(())
 }
 pub(super) fn identity(dict: &Dictionary) -> Option<String> {
-    dict.get(b"SimplePDFID")
+    dict.get(b"DrishiReaderID")
+        .or_else(|_| dict.get(b"SimplePDFID"))
         .or_else(|_| dict.get(b"NM"))
         .ok()
         .and_then(|v| lopdf::decode_text_string(v).ok())
@@ -581,7 +582,7 @@ pub(super) fn place(
     if w <= 0.0 || h <= 0.0 {
         return Err("Empty object".into());
     }
-    let mut a = dictionary! {"Type"=>"Annot","Rect"=>nums(&rect),"P"=>p,"F"=>4,"NM"=>Object::string_literal(key.as_bytes()),"SimplePDFID"=>Object::string_literal(key.as_bytes())};
+    let mut a = dictionary! {"Type"=>"Annot","Rect"=>nums(&rect),"P"=>p,"F"=>4,"NM"=>Object::string_literal(key.as_bytes()),"DrishiReaderID"=>Object::string_literal(key.as_bytes())};
     let (resources, paint) = if let Some(photo) = jpeg {
         let [px, py] = pixels.ok_or("Missing dimensions")?;
         let image=d.new_document.add_object(Stream::new(dictionary!{"Type"=>"XObject","Subtype"=>"Image","Width"=>i64::from(px),"Height"=>i64::from(py),"BitsPerComponent"=>8,"ColorSpace"=>"DeviceRGB","Filter"=>"DCTDecode"},STANDARD.decode(photo)?));

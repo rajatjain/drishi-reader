@@ -57,7 +57,7 @@ enum Merge {
     for i in 0..<source.pageCount {
       guard let p = source.page(at: i) else { return nil }
       for a in p.annotations {
-        guard let id = a.value(forAnnotationKey: objectID) as? String, todo.contains(id) else {
+        guard let id = a.readerObjectID, todo.contains(id) else {
           continue
         }
         guard let key = visualKey(p), let candidates = keys[key], candidates.count == 1,

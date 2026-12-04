@@ -63,8 +63,9 @@ final class Store {
   }
   var persistenceIssue: String? { queue.sync { lastError } }
   init(directory: URL? = nil) {
-    let cacheRoot = directory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("SimplePDF")
-    renderCache = RenderCache(directory: cacheRoot.appendingPathComponent("Renders-v1"))
+    let renderDirectory = directory?.appendingPathComponent("Renders-v1")
+      ?? StorageMigration.renderDirectory(in: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0])
+    renderCache = RenderCache(directory: renderDirectory)
     folder =
       directory
       ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

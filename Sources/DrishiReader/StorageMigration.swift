@@ -5,6 +5,19 @@ enum StorageMigration {
   static let preferencesID = "app.drishi.reader"
   static let previousID = "app.simplepdf.reader"
 
+  static func renderDirectory(in caches: URL) -> URL {
+    let files = FileManager.default
+    let root = caches.appendingPathComponent(libraryName, isDirectory: true)
+    let current = root.appendingPathComponent("Renders-v1", isDirectory: true)
+    let previous = caches.appendingPathComponent("SimplePDF/Renders-v1", isDirectory: true)
+    if files.fileExists(atPath: previous.path), !files.fileExists(atPath: current.path) {
+      // Render images can be regenerated if the old cache cannot be moved.
+      try? files.createDirectory(at: root, withIntermediateDirectories: true)
+      try? files.moveItem(at: previous, to: current)
+    }
+    return current
+  }
+
   static func migrateLibrary(in support: URL) throws {
     let files = FileManager.default
     let old = support.appendingPathComponent("SimplePDF", isDirectory: true)

@@ -10,7 +10,7 @@ import Testing
   let store = Store(directory: dir)
   defer { try? FileManager.default.removeItem(at: dir) }
   let url = dir.appendingPathComponent("Reading copy.pdf")
-  if let source = ProcessInfo.processInfo.environment["SIMPLEPDF_TEST_BOOK"] {
+  if let source = (ProcessInfo.processInfo.environment["DRISHI_READER_TEST_BOOK"] ?? ProcessInfo.processInfo.environment["SIMPLEPDF_TEST_BOOK"]) {
     try FileManager.default.copyItem(at: URL(fileURLWithPath: source), to: url)
   } else {
     var box = CGRect(x: 0, y: 0, width: 500, height: 700)

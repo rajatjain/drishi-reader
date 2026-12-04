@@ -1,7 +1,18 @@
 import AppKit
 import PDFKit
 
-let objectID = PDFAnnotationKey(rawValue: "/SimplePDFID")
+let objectID = PDFAnnotationKey(rawValue: "/DrishiReaderID")
+private let legacyObjectID = PDFAnnotationKey(rawValue: "/SimplePDFID")
+
+extension PDFAnnotation {
+  var readerObjectID: String? {
+    value(forAnnotationKey: objectID) as? String ?? value(forAnnotationKey: legacyObjectID) as? String
+  }
+  var isPlacedReaderObject: Bool {
+    guard let id = readerObjectID else { return false }
+    return id.hasPrefix("drishi-reader-object-") || id.hasPrefix("simplepdf-object-")
+  }
+}
 func pageKey(_ page: PDFPage) -> String {
   let box = page.bounds(for: .mediaBox)
   let text = page.string ?? ""
@@ -193,7 +204,7 @@ final class Canvas: PDFView {
     }
     let point = convert(p, to: page)
     if let a = page.annotations.reversed().first(where: {
-      ($0.value(forAnnotationKey: objectID) as? String)?.hasPrefix("simplepdf-object-") == true
+      $0.isPlacedReaderObject
         && $0.bounds.insetBy(dx: -4 / scaleFactor, dy: -4 / scaleFactor).contains(point)
     }) {
       chosen = a
@@ -203,7 +214,7 @@ final class Canvas: PDFView {
       if event.clickCount == 2, a.type == "FreeText",
         let text = ask("Edit text", value: a.contents ?? "")
       {
-        if let reader, let id = a.value(forAnnotationKey: objectID) as? String {
+        if let reader, let id = a.readerObjectID {
           let index = reader.pdf.index(for: page)
           reader.perform([
             ["kind": "remove", "page": index, "id": id],
@@ -240,7 +251,7 @@ final class Canvas: PDFView {
   override func mouseUp(with event: NSEvent) {
     if let a = chosen {
       if let rect = proposedBounds, rect != oldBounds, let reader, let page = a.page,
-        let id = a.value(forAnnotationKey: objectID) as? String
+        let id = a.readerObjectID
       {
         proposedBounds = nil
         reader.perform([

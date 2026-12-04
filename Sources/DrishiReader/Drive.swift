@@ -74,7 +74,7 @@ struct SyncState: Codable {
   func signOut() {
     heldUploads.removeAll()
     approvedUploads.removeAll()
-    SecItemDelete(Vault.query as CFDictionary)
+    Vault.remove()
     credentials = nil
     token = ""
     files = []
@@ -401,7 +401,7 @@ struct SyncState: Codable {
         }
         try await verifyConditionalUploads()
         let after: Metadata
-        if !approved, let deployment = credentials?.client.simplepdf_delta_deployment,
+        if !approved, let deployment = credentials?.client.drishi_reader_delta_deployment,
           let original = downloadedBase
             ?? (try? Data(contentsOf: baseURL(url), options: .mappedIfSafe)),
           result.count > original.count, result.count - original.count <= 1024 * 1024,
@@ -423,7 +423,7 @@ struct SyncState: Codable {
         } else {
           if !approved
             && (result.count > 32 * 1024 * 1024
-              || credentials?.client.simplepdf_delta_deployment != nil)
+              || credentials?.client.drishi_reader_delta_deployment != nil)
           {
             heldUploads[e.path] = upload
             status = "Saved locally. Upload " + upload.size + " to publish " + e.name + "."

@@ -667,7 +667,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
       let index = page.annotations.filter(\.isTextMarkup).firstIndex(where: { $0 === annotation })
     else { markupPalette.dismiss(); return false }
     var target: [String: Any] = ["ordinal": index, "subtype": type, "rect": coordinates(annotation.bounds)]
-    target["name"] = (annotation.value(forAnnotationKey: objectID) as? String)
+    target["name"] = annotation.readerObjectID
       ?? (annotation.value(forAnnotationKey: PDFAnnotationKey(rawValue: "/NM")) as? String)
     let change: [String: Any]
     if let comment { change = ["kind": "comment", "text": comment] }
@@ -685,7 +685,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     place(page: page, bounds: rect, properties: ["text": text])
   }
   func place(page: PDFPage, bounds: CGRect, properties: [String: Any]) {
-    let id = "simplepdf-object-" + UUID().uuidString
+    let id = "drishi-reader-object-" + UUID().uuidString
     var op = properties
     let index = pdf.index(for: page)
     op.merge(["kind": "place", "id": id, "rect": coordinates(bounds), "page": index]) { _, new in
@@ -693,7 +693,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     }
     perform([op])
     canvas.chosen = pdf.page(at: index)?.annotations.first {
-      $0.value(forAnnotationKey: objectID) as? String == id
+      $0.readerObjectID == id
     }
   }
   @objc func addImage() {
@@ -712,7 +712,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   }
   @objc func deleteObject() {
     guard let a = canvas.chosen, let page = a.page,
-      let id = a.value(forAnnotationKey: objectID) as? String
+      let id = a.readerObjectID
     else { return }
     perform([["kind": "remove", "page": pdf.index(for: page), "id": id]])
   }

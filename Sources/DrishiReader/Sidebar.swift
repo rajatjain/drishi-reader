@@ -26,7 +26,8 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
   private var loads: [Int: Task<Void, Never>] = [:]
   private var generation = UUID().uuidString
   private var updatePending = false
-  let dragType = NSPasteboard.PasteboardType("app.simplepdf.page")
+  let dragType = NSPasteboard.PasteboardType("app.drishi.reader.page")
+  let legacyDragType = NSPasteboard.PasteboardType("app.simplepdf.page")
   struct Drag: Codable {
     let window: String
     let index: Int
@@ -43,7 +44,7 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
     style = .plain
     draggingDestinationFeedbackStyle = .regular
     thumbnails.countLimit = 48
-    registerForDraggedTypes([dragType, .fileURL, .tiff, .png])
+    registerForDraggedTypes([dragType, legacyDragType, .fileURL, .tiff, .png])
     setDraggingSourceOperationMask([.copy, .move], forLocal: true)
     target = self
     doubleAction = #selector(doubleClickRow)
@@ -371,8 +372,9 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
   func tableView(_ table: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
     guard !bookmarks, let reader else { return nil }
     let p = NSPasteboardItem()
-    p.setData(
-      try! JSONEncoder().encode(Drag(window: reader.identity, index: row)), forType: dragType)
+    let data = try! JSONEncoder().encode(Drag(window: reader.identity, index: row))
+    p.setData(data, forType: dragType)
+    p.setData(data, forType: legacyDragType)
     return p
   }
   func tableView(
@@ -396,7 +398,7 @@ final class Sidebar: NSTableView, NSTableViewDataSource, NSTableViewDelegate, NS
     guard !bookmarks, let r = reader else { return false }
     let dest = min(max(0, row), r.pdf.pageCount)
     let pb = info.draggingPasteboard
-    if let data = pb.data(forType: dragType),
+    if let data = pb.data(forType: dragType) ?? pb.data(forType: legacyDragType),
       let d = try? JSONDecoder().decode(Drag.self, from: data),
       let source = App.shared.readers.first(where: { $0.identity == d.window }),
       let page = source.pdf.page(at: d.index)

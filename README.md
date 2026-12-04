@@ -11,7 +11,7 @@ Scripts/build-app.sh
 open "$HOME/Applications/Drishi Reader.app"
 ```
 
-Quit older builds before opening Drishi Reader. On first launch it moves the SimplePDF library into the Drishi Reader folder and transfers settings to the new preferences domain. Libraries with cached Drive files keep a compatibility link for saved file paths.
+Quit older builds before opening Drishi Reader. On first launch it moves the SimplePDF library into the Drishi Reader folder and transfers settings to the new preferences domain. Libraries with cached Drive files keep a compatibility link for saved file paths. Reader also moves existing page renders to `~/Library/Caches/Drishi Reader/Renders-v1` when that cache does not already exist.
 
 The script installs the app in `~/Applications`. To retain a consistent signing identity across installs, put your code-signing certificate name or fingerprint on one line in `.signing-identity` at the repository root. Git ignores this machine-local file. With no file, builds use ad-hoc signing. If a configured certificate is unavailable, signing fails before the installer replaces the app.
 
@@ -69,7 +69,7 @@ The default Drive client publishes the complete PDF after each explicit save. To
 
 1. Create a standalone Apps Script project in the same standard Google Cloud project as the desktop OAuth client. Enable the Apps Script API there.
 2. Use `Cloud/DriveRevision/Code.gs` and its `appsscript.json` manifest. Deploy as an **API executable**. The supplied manifest limits execution to the deploying user.
-3. Add the deployment ID as `simplepdf_delta_deployment` inside the existing `installed` object of the desktop OAuth client JSON. Sign in with that configuration so Google grants the script’s external-request scope. Existing direct-sync credentials continue to work.
+3. Add the deployment ID as `drishi_reader_delta_deployment` (older configurations can still use `simplepdf_delta_deployment`) inside the existing `installed` object of the desktop OAuth client JSON. Sign in with that configuration so Google grants the script’s external-request scope. Existing direct-sync credentials continue to work.
 4. In **Settings → Google Drive**, the session counter reports HTTP request bodies and headers, including metadata, sync token refreshes, and the conditional-write check. Local-only editing sends zero document bytes.
 
 The client sends an exact-prefix append of up to 1 MiB to the script. Above a 32 MiB base it sends the suffix and a SHA-256 digest per 4 MiB range. The script reads and verifies those ranges inside Google and uses a resumable upload. It first tests a concurrent overwrite during finalization on its own disposable file. A server that fails that check never receives a resumable write to the user's PDF. Update the API executable to the version that includes `appendLargeRevision` and the app-data scope.

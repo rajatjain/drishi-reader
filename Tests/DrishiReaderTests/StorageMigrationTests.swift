@@ -33,3 +33,27 @@ import Testing
   #expect(saved?["remember"] as? Bool == true)
   #expect(prefs.persistentDomain(forName: old)?.isEmpty != false)
 }
+
+@Test func renderCacheMovesOnceAndPreservesCurrentCache() throws {
+  let files = FileManager.default
+  let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? files.removeItem(at: root) }
+  let old = root.appendingPathComponent("SimplePDF/Renders-v1")
+  let current = root.appendingPathComponent("Drishi Reader/Renders-v1")
+  try files.createDirectory(at: old, withIntermediateDirectories: true)
+  try Data([1]).write(to: old.appendingPathComponent("page"))
+  #expect(StorageMigration.renderDirectory(in: root).path == current.path)
+  try files.createDirectory(at: old, withIntermediateDirectories: true)
+  try Data([2]).write(to: old.appendingPathComponent("page"))
+  #expect(StorageMigration.renderDirectory(in: root).path == current.path)
+  #expect(try Data(contentsOf: current.appendingPathComponent("page")) == Data([1]))
+  #expect(try Data(contentsOf: old.appendingPathComponent("page")) == Data([2]))
+}
+
+@Test func legacyDriveDeploymentDecodesAndEncodesUnderCurrentName() throws {
+  let saved = Data(#"{"client_id":"fixture","simplepdf_delta_deployment":"deployment"}"#.utf8)
+  let client = try JSONDecoder().decode(Client.self, from: saved)
+  let fields = try JSONDecoder().decode([String: String].self, from: JSONEncoder().encode(client))
+  #expect(fields["drishi_reader_delta_deployment"] == "deployment")
+  #expect(fields["simplepdf_delta_deployment"] == nil)
+}
