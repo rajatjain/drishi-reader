@@ -22,6 +22,9 @@ enum Shelf: String, CaseIterable, Identifiable {
 struct FileRow: Identifiable {
   let id, name, detail: String
   var displayTitle: String {
+    Self.displayTitle(name)
+  }
+  static func displayTitle(_ name: String) -> String {
     let suffix = (name as NSString).pathExtension
     guard ["pdf", "epub"].contains(suffix.lowercased()), name.count > suffix.count + 1 else { return name }
     return String(name.dropLast(suffix.count + 1))
@@ -134,7 +137,6 @@ struct LibraryView: View {
         if changed { model.revision += 1 }
       }
     }
-    .onChange(of: page.search) { _, value in (page.window?.toolbar as? WorkspaceToolbar)?.syncSearch(value) }
     .font(Font(InterfaceFont.body))
     .onChange(of: page.shelf) { _, s in
       page.search = ""

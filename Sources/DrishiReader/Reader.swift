@@ -27,25 +27,10 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   var historyBase: Data?
   var draftRevision: DraftRevision?
   private(set) var dirty = false
-  private let documentTitle = NSTextField(labelWithString: "")
-  private static let dotAttributes: [NSAttributedString.Key: Any] = [
-    .foregroundColor: NSColor(srgbRed: 0.04, green: 0.37, blue: 0.98, alpha: 1),
-    .font: NSFont.systemFont(ofSize: 10), .baselineOffset: 1
-  ]
   func updateDirty(_ edited: Bool) {
     guard edited != dirty else { return }
     dirty = edited
-    let name = window?.title ?? entry.name
-    let title = NSMutableAttributedString(string: "")
-    if edited {
-      title.append(NSAttributedString(string: "●", attributes: Self.dotAttributes))
-      title.append(NSAttributedString(string: " "))
-    }
-    title.append(NSAttributedString(string: name))
-    window?.tab.attributedTitle = edited ? title : nil
-    documentTitle.attributedStringValue = title
-    documentTitle.setAccessibilityLabel(edited ? name + ", unsaved changes" : name)
-    documentTitle.toolTip = edited ? "Unsaved changes" : nil
+    if let window { window.tab.attributedTitle = edited ? NSAttributedString(string: "● " + window.tab.title) : nil }
     window?.isDocumentEdited = edited
     App.shared.model.revision += 1
   }
@@ -98,7 +83,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     record.opened = Date()
     store.put(record)
     w.title = record.name
-    w.tab.title = record.name
+    w.setDocumentTabTitle(url: self.url, store: store, fallback: record.name)
     w.representedURL = self.url
     w.tabbingIdentifier = "DrishiReader.Documents"
     w.tabbingMode = .automatic
@@ -122,8 +107,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     w.initialFirstResponder = canvas
     w.makeFirstResponder(canvas)
     split.sidebarHidden = sessionTab?.sidebarHidden == true
-    documentTitle.stringValue = record.name
-    _ = WorkspaceToolbar(in: w, title: documentTitle, status: openingEntry.driveID == nil ? nil : cloudLabel)
+    _ = WorkspaceToolbar(in: w, status: openingEntry.driveID == nil ? nil : cloudLabel)
     applyAppearance()
     NotificationCenter.default.addObserver(
       self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: canvas)

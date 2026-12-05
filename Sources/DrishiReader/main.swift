@@ -176,7 +176,7 @@ import UniformTypeIdentifiers
         window.libraryPage = nil
         window.epub = epub
         window.title = url.lastPathComponent
-        window.tab.title = url.lastPathComponent
+        window.setDocumentTabTitle(url: url, store: store, fallback: store.entry(url)?.name ?? url.lastPathComponent)
         window.representedURL = url
         let frame = window.frame
         let host = EPUBHostingController(rootView: EPUBReadingView(reader: epub))
@@ -256,8 +256,9 @@ import UniformTypeIdentifiers
     }
   }
 
-  @objc func pick() {
-    let parent = activeWorkspace
+  @objc func pick() { pickFiles(from: activeWorkspace) }
+
+  func pickFiles(from parent: WorkspaceWindow?) {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [.pdf, .epub]
     panel.allowsMultipleSelection = true
@@ -271,7 +272,7 @@ import UniformTypeIdentifiers
     }
   }
 
-  @objc func newTab() { showLibraryTab(in: activeWorkspace) }
+  @objc func newTab() { library(from: activeWorkspace) }
   @objc func newWindow() { showLibraryTab(in: nil) }
 
   @discardableResult func showLibraryTab(in parent: WorkspaceWindow?, shelf: Shelf = .recent, store: Store = .shared, pending: ReadingSession.Tab? = nil) -> WorkspaceWindow {
@@ -286,8 +287,11 @@ import UniformTypeIdentifiers
     if let pending, let path = pending.path {
       let url = URL(fileURLWithPath: path)
       w.pendingTab = pending; w.pendingStore = store
-      w.title = url.lastPathComponent; w.tab.title = url.lastPathComponent; w.representedURL = url
+      w.title = url.lastPathComponent
+      w.setDocumentTabTitle(url: url, store: store, fallback: store.entry(url)?.name ?? url.lastPathComponent)
+      w.representedURL = url
       w.contentView = PendingDocumentView(frame: .zero)
+      _ = WorkspaceToolbar(in: w)
     } else {
       let page = LibraryPage(window: w, shelf: shelf, store: store)
       w.libraryPage = page
@@ -308,7 +312,7 @@ import UniformTypeIdentifiers
     }
     w.makeKeyAndOrderFront(nil)
     w.tabbingMode = .automatic
-    if w.tabGroup?.isTabBarVisible == false { w.toggleTabBar(nil) }
+    w.installWorkspaceTabs()
     return w
   }
 
@@ -325,7 +329,7 @@ import UniformTypeIdentifiers
   func library(_ shelf: Shelf = .recent, from source: WorkspaceWindow? = nil) {
     let workspace = source ?? activeWorkspace
     let tabs = workspace?.tabbedWindows?.compactMap { $0 as? WorkspaceWindow } ?? []
-    let destination = workspace?.libraryPage != nil ? workspace : tabs.first { $0.libraryPage?.shelf == shelf }
+    let destination = workspace?.libraryPage != nil ? workspace : tabs.first { $0.libraryPage?.shelf == shelf } ?? tabs.first { $0.libraryPage != nil }
     if let window = destination, let page = window.libraryPage {
       page.shelf = shelf
       page.search = ""

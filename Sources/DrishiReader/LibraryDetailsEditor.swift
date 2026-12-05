@@ -72,6 +72,10 @@ struct LibraryDetailsEditor: View {
     do {
       let names = authors == row.metadata.authors ? nil : authors
       try store.setLibraryDetails(title, authors: names, for: URL(fileURLWithPath: row.id))
+      let url = URL(fileURLWithPath: row.id).standardizedFileURL
+      for case let window as WorkspaceWindow in NSApp.windows where window.representedURL?.standardizedFileURL == url {
+        window.setDocumentTabTitle(url: url, store: store, fallback: store.entry(url)?.name ?? url.lastPathComponent)
+      }
       App.shared.model.revision += 1
       dismiss()
     } catch { self.error = error.localizedDescription }

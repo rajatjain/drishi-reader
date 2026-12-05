@@ -96,7 +96,7 @@ import Testing
   #expect(mode.segments.label(forSegment: 0) == "Thumbnails")
   #expect(mode.segments.frame.width > 100)
   #expect(mode.segments.frame.height > 12)
-  #expect(library.toolbar?.items.contains { $0.label == "Open File…" } == true)
+  #expect(library.toolbar?.items.contains { $0.itemIdentifier.rawValue == "tabActions" } == true)
   #expect(split.arrangedSubviews[0].frame.width == 210)
 
   reader.split.sidebarHidden = true
@@ -112,7 +112,7 @@ import Testing
   #expect(abs(reader.split.arrangedSubviews[0].frame.width - width) < 0.5)
 }
 
-@Test @MainActor func homeToolbarReusesTabAlongsidePDFAndEPUB() throws {
+@Test @MainActor func homeNavigationReusesTabAlongsidePDFAndEPUB() throws {
   _ = NSApplication.shared
   let app = App.shared
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -123,12 +123,7 @@ import Testing
   let reader = try Reader(url: fixtures.appendingPathComponent("preservation/base.pdf"), store: store)
   defer { reader.close() }
   let pdf = try #require(reader.window as? WorkspaceWindow)
-  func pressHome(_ window: WorkspaceWindow) throws {
-    let item = try #require(window.toolbar?.items.first { $0.itemIdentifier.rawValue == "home" })
-    let action = try #require(item.action)
-    #expect(NSApp.sendAction(action, to: item.target, from: item))
-  }
-  try pressHome(pdf)
+  app.library(from: pdf)
   let home = try #require(pdf.tabbedWindows?.compactMap { $0 as? WorkspaceWindow }.first { $0.libraryPage?.shelf == .recent })
   defer { home.close() }
   #expect(home.title == "Home")
@@ -137,7 +132,7 @@ import Testing
   defer { epub.close() }
   epub.libraryPage?.open(fixtures.appendingPathComponent("river-guide.epub"))
   try #require(epub.epub != nil)
-  try pressHome(epub)
+  app.library(from: epub)
   let homes = epub.tabbedWindows?.compactMap { $0 as? WorkspaceWindow }.filter { $0.libraryPage?.shelf == .recent } ?? []
   #expect(homes.count == 1 && homes.first === home)
   #expect(epub.epub != nil && reader.window === pdf)
@@ -165,6 +160,8 @@ import Testing
     let tab = app.showLibraryTab(in: home, store: store)
     app.open(url, from: tab)
     let pending = app.showLibraryTab(in: home, store: store, pending: ReadingSession.Tab(path: url.path))
+    #expect(tab.tab.title == "Custom title")
+    #expect(pending.tab.title == "Custom title")
     try app.removeFromLibrary(url, store: store)
     #expect(!app.libraryWindows.contains(pending))
     #expect(!app.readers.contains { $0.window === tab })
@@ -184,5 +181,41 @@ import Testing
     #expect(store.entries().contains { $0.path == url.path })
     #expect(store.libraryTitles()[url.path] == "Custom title")
     newTab.close()
+  }
+}
+
+@Test @MainActor func workspaceGroupUsesOneCompactTabStrip() async throws {
+  _ = NSApplication.shared
+  let app = App.shared
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let store = Store(directory: folder)
+  let home = app.showLibraryTab(in: nil, store: store)
+  defer { home.close() }
+  let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures")
+  let pdf = fixtures.appendingPathComponent("preservation/base.pdf")
+  try store.setLibraryDetails("Renamed PDF", authors: nil, for: pdf)
+  let doc = app.showLibraryTab(in: home, store: store, pending: .init(path: pdf.path))
+  defer { doc.close() }
+  let epub = fixtures.appendingPathComponent("river-guide.epub")
+  let book = app.showLibraryTab(in: doc, store: store, pending: .init(path: epub.path))
+  defer { book.close() }
+  home.makeKeyAndOrderFront(nil)
+  try await Task.sleep(for: .milliseconds(350))
+  let visible = home.titlebarAccessoryViewControllers.filter { !$0.isHidden && $0.layoutAttribute == .bottom }
+  #expect(visible.isEmpty)
+  #expect(doc.tab.title == "Renamed PDF")
+  #expect(book.tab.title == "river-guide")
+  let view = try #require(home.toolbar?.items.first { $0.itemIdentifier.rawValue == "tabs" }?.view)
+  let headerHeight = home.frame.height - home.contentLayoutRect.maxY
+  #expect(headerHeight >= 40 && headerHeight <= 48)
+  home.setContentSize(NSSize(width: 680, height: 500))
+  home.displayIfNeeded()
+  let trailing = try #require(home.toolbar?.items.last?.view)
+  #expect(view.convert(view.bounds, to: nil).maxX <= trailing.convert(trailing.bounds, to: nil).minX)
+  #expect(trailing.window === home)
+  for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+    let button = try #require(home.standardWindowButton(kind))
+    #expect(!button.isHidden && button.frame.width > 0)
   }
 }

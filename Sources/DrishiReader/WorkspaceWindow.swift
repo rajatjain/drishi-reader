@@ -2,6 +2,29 @@ import AppKit
 import PDFKit
 
 final class WorkspaceWindow: NSWindow {
+  lazy var workspaceTabs = WorkspaceTabStrip(workspace: self)
+  func toggleWorkspaceSidebar() {
+    (delegate as? Reader)?.toggleSidebar()
+    libraryPage?.sidebarHidden.toggle()
+    epub?.sidebarHidden.toggle()
+  }
+
+  func installWorkspaceTabs() {
+    workspaceTabs.refresh()
+  }
+
+  override func becomeKey() {
+    super.becomeKey()
+    workspaceTabs.refresh()
+    DispatchQueue.main.async { [weak self] in self?.workspaceTabs.refresh() }
+  }
+
+  func setDocumentTabTitle(url: URL, store: Store, fallback: String) {
+    tab.title = FileRow.displayTitle(store.libraryTitles()[url.standardizedFileURL.path] ?? fallback)
+    tab.toolTip = tab.title
+    tab.attributedTitle = isDocumentEdited ? NSAttributedString(string: "● " + tab.title) : nil
+  }
+
   var libraryPage: LibraryPage?
   var epub: EPUBReader?
   var pendingTab: ReadingSession.Tab?
@@ -53,7 +76,7 @@ final class WorkspaceWindow: NSWindow {
   }
 
   override func newWindowForTab(_ sender: Any?) {
-    App.shared.showLibraryTab(in: self)
+    App.shared.library(from: self)
   }
 }
 
