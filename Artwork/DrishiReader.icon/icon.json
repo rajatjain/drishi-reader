@@ -1,9 +1,9 @@
 {
-  "fill": { "solid": "extended-srgb:0.04,0.28,0.88,1.0" },
+  "fill": { "solid": "extended-srgb:0.48,0.75,0.94,1.0" },
   "groups": [
     {
-      "name": "Cobalt",
-      "layers": [{ "name": "Cobalt", "image-name": "Cobalt.svg" }],
+      "name": "Original Sky",
+      "layers": [{ "name": "Original Sky", "image-name": "Cobalt.svg" }],
       "translucency": { "enabled": false, "value": 0 }
     },
     {
