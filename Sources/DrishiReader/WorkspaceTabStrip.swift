@@ -41,6 +41,7 @@ import SwiftUI
 private struct WorkspaceTabRow: View {
   @ObservedObject var strip: WorkspaceTabStrip
   @ObservedObject private var model = App.shared.model
+  @Environment(\.colorScheme) private var colorScheme
   @ViewState private var hovered: ObjectIdentifier?
   var body: some View {
     let windows = strip.windows
@@ -71,13 +72,18 @@ private struct WorkspaceTabRow: View {
   private func documentTab(_ window: WorkspaceWindow) -> some View {
     let epub = window.representedURL?.isEPUB == true
     let library = window.libraryPage != nil
+    let selected = window === strip.workspace
     let label = window.tab.title ?? window.title
     return HStack(spacing: 3) {
       Button { window.makeKeyAndOrderFront(nil) } label: {
         HStack(spacing: 6) {
           Image(systemName: library ? "house" : epub ? "book" : "doc.text")
             .foregroundStyle(library ? Color.blue : epub ? Color.green : Color.red)
-          Text(label).lineLimit(1).truncationMode(.middle)
+            .saturation(selected ? 1 : 0.30)
+            .opacity(selected ? 1 : 0.82)
+          Text(label).fontWeight(selected ? .medium : .regular)
+            .foregroundStyle(selected ? Color.primary : inactiveTitle)
+            .lineLimit(1).truncationMode(.middle)
           if window.isDocumentEdited { Circle().fill(.blue).frame(width: 6, height: 6) }
         }.padding(.leading, 8).frame(height: 24).contentShape(Rectangle())
       }.accessibilityLabel(label + (window.isDocumentEdited ? ", unsaved changes" : ""))
@@ -85,13 +91,18 @@ private struct WorkspaceTabRow: View {
         Image(systemName: "xmark").font(.system(size: 9)).frame(width: 16, height: 24)
       }.opacity(hovered == ObjectIdentifier(window) ? 1 : 0).accessibilityLabel("Close " + label)
     }.padding(.trailing, 3).frame(maxWidth: 210)
-      .background(background(window === strip.workspace), in: RoundedRectangle(cornerRadius: 6))
+      .background(background(selected), in: RoundedRectangle(cornerRadius: 6))
       .onHover { inside in hovered = inside ? ObjectIdentifier(window) : nil }
       .help(label).id(ObjectIdentifier(window))
   }
 
+  private var inactiveTitle: Color {
+    colorScheme == .dark ? Color(white: 0.75) : Color(.sRGB, white: 79 / 255, opacity: 1)
+  }
+
   private func background(_ selected: Bool) -> Color {
-    selected ? Color(nsColor: .controlBackgroundColor) : Color.secondary.opacity(0.12)
+    if colorScheme == .dark { return Color(white: selected ? 0.29 : 0.19) }
+    return selected ? .white : Color(.sRGB, white: 232 / 255, opacity: 1)
   }
 }
 
