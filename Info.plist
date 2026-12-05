@@ -6,8 +6,8 @@
 <key>CFBundleIconFile</key><string>CobaltSpread</string>
 <key>CFBundleExecutable</key><string>DrishiReader</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>PDF</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSItemContentTypes</key><array><string>com.adobe.pdf</string></array><key>LSHandlerRank</key><string>Alternate</string></dict><dict><key>CFBundleTypeName</key><string>EPUB</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSItemContentTypes</key><array><string>org.idpf.epub-container</string></array><key>LSHandlerRank</key><string>Alternate</string></dict></array>
