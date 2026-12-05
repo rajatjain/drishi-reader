@@ -4,13 +4,13 @@ import SwiftUI
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 enum Shelf: String, CaseIterable, Identifiable {
-  case recent = "Recents"
+  case recent = "Home"
   case local = "Locals"
   case drive = "Google Drive"
   var id: Self { self }
   var symbol: String {
     switch self {
-    case .recent: return "clock"
+    case .recent: return "house"
     case .local: return "laptopcomputer"
     case .drive: return "externaldrive"
     }
@@ -20,11 +20,12 @@ enum Shelf: String, CaseIterable, Identifiable {
   @Published var revision = 0
 }
 struct FileRow: Identifiable {
-  let id, name, location, detail: String
+  let id, name, detail: String
   var position: Position? = nil
   var epubPosition: EPUBPosition? = nil
-  var openStatus: String? = nil
   var cachedPath: String? = nil
+  var metadata = BookMetadata()
+  var authors: [String] = []
   let action: () -> Void
 }
 private struct DriveSignIn: View {
@@ -46,11 +47,14 @@ private struct DriveSignIn: View {
   }
 }
 
+private struct MetadataSource: Equatable { let path: String; let opened: Date }
+
 struct LibraryView: View {
   @ObservedObject var page: LibraryPage
   @ObservedObject private var model = App.shared.model
   @ObservedObject var drive = Drive.shared
   @AppStorage("recentsShowsThumbnails") private var showsThumbnails = true
+  @ViewState private var editing: FileRow?
   private var search: String { page.search }
 
   var rows: [FileRow] {
@@ -68,30 +72,55 @@ struct LibraryView: View {
       return files.map { f in
         let entry = cache.first { $0.driveID == f.id }
         return FileRow(
-          id: f.id, name: f.name, location: "Google Drive",
+          id: f.id, name: f.name,
           detail: entry == nil ? "Online only" : "Available offline",
           position: entry?.position, cachedPath: entry?.path,
           action: { drive.open(f, from: page) })
       }.filter { matches($0.name) }
     }
     let ordered = shelf == .recent ? entries.sorted { $0.lastUsed > $1.lastUsed } : entries
+    let titles = page.store.libraryTitles()
+    let details = page.store.authorDetails()
     return ordered.compactMap { e in
-      guard matches(e.name), shelf != .local || e.driveID == nil else { return nil }
-      let reader = App.shared.readers.first { $0.url.path == e.path }
+      let title = titles[e.path] ?? e.name
+      let detail = details[e.path] ?? Store.AuthorDetails()
+      guard matches(title) || matches(e.name) || detail.authors.contains(where: matches), shelf != .local || e.driveID == nil else { return nil }
       return FileRow(
-        id: e.path, name: e.name, location: e.driveID == nil ? "Locals" : "Google Drive",
-        detail: e.opened.formatted(date: .abbreviated, time: .shortened),
+        id: e.path, name: title,
+        detail: e.opened.formatted(date: .abbreviated, time: .omitted),
         position: e.position, epubPosition: e.epubPosition,
-        openStatus: App.shared.libraryWindows.contains(where: { $0.epub?.url.path == e.path }) ? "Open" : reader.map { $0.dirty ? "Unsaved changes" : "Open" },
+        metadata: detail.metadata, authors: detail.authors,
         action: { page.open(URL(fileURLWithPath: e.path)) })
     }
   }
+  private func editDetails(_ row: FileRow) {
+    let store = page.store
+    Task {
+      let changed = await Task.detached(priority: .userInitiated) {
+        store.refreshMetadata(for: URL(fileURLWithPath: row.id))
+      }.value
+      if changed { model.revision += 1 }
+      editing = rows.first { $0.id == row.id }
+    }
+  }
+
   func matches(_ s: String) -> Bool { search.isEmpty || s.localizedCaseInsensitiveContains(search) }
   var body: some View {
     WorkspaceSidebar(hidden: page.sidebarHidden) {
       navigationList.scrollContentBackground(.hidden)
     } detail: {
       fileList
+    }
+    .sheet(item: $editing) { row in LibraryDetailsEditor(row: row, store: page.store) }
+    .task(id: page.store.entries().map { MetadataSource(path: $0.path, opened: $0.opened) }) {
+      let store = page.store
+      for entry in store.entries() {
+        if Task.isCancelled { return }
+        let changed = await Task.detached(priority: .utility) {
+          store.refreshMetadata(for: URL(fileURLWithPath: entry.path))
+        }.value
+        if changed { model.revision += 1 }
+      }
     }
     .onChange(of: page.search) { _, value in (page.window?.toolbar as? WorkspaceToolbar)?.syncSearch(value) }
     .font(Font(InterfaceFont.body))
@@ -125,7 +154,7 @@ struct LibraryView: View {
     let rows = self.rows
     return VStack(alignment: .leading, spacing: 0) {
       if page.shelf == .recent {
-        WorkspaceModePicker(labels: ["Thumbnails", "List"], label: "Recents view",
+        WorkspaceModePicker(labels: ["Thumbnails", "List"], label: "Home view",
                             secondSelected: Binding(get: { !showsThumbnails }, set: { showsThumbnails = !$0 }))
           .fixedSize().padding(6)
       }
@@ -156,7 +185,7 @@ struct LibraryView: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         RecentDocumentsView(rows: rows, shelf: page.shelf ?? .recent,
-          showsThumbnails: page.shelf == .recent && showsThumbnails, searching: !search.isEmpty,
+          showsThumbnails: page.shelf == .recent && showsThumbnails, edit: editDetails,
           openingPath: page.opening?.path, downloading: drive.opening)
       }
       if page.shelf == .drive {

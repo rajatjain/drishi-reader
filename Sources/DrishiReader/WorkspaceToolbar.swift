@@ -13,8 +13,8 @@ final class WorkspaceToolbar: NSToolbar, NSToolbarDelegate, NSSearchFieldDelegat
       if page.shelf == .drive { items.append("refresh") }
       return (items + ["sidebar"]).map { .init($0) }
     }
-    if workspace?.epub != nil { return ["find", "appearance", "sidebar"].map { .init($0) } }
-    return (status == nil ? [] : [.init("status")]) + [.init("find"), .init("sidebar")]
+    if workspace?.epub != nil { return ["home", "find", "appearance", "sidebar"].map { .init($0) } }
+    return (status == nil ? [] : [.init("status")]) + [.init("home"), .init("find"), .init("sidebar")]
   }
 
   init(in window: WorkspaceWindow, title: NSTextField? = nil, status: NSTextField? = nil) {
@@ -73,6 +73,7 @@ final class WorkspaceToolbar: NSToolbar, NSToolbarDelegate, NSSearchFieldDelegat
     default:
       let symbol: String
       switch id.rawValue {
+      case "home": symbol = "house"; item.label = "Home"; item.visibilityPriority = .high
       case "open": symbol = "folder"; item.label = "Open File…"
       case "sidebar": symbol = "sidebar.left"; item.label = "Toggle sidebar"
       case "find": symbol = "magnifyingglass"; item.label = "Find in document"
@@ -88,6 +89,7 @@ final class WorkspaceToolbar: NSToolbar, NSToolbarDelegate, NSSearchFieldDelegat
 
   @objc private func performAction(_ item: NSToolbarItem) {
     switch item.itemIdentifier.rawValue {
+    case "home": App.shared.library(from: workspace)
     case "open": App.shared.pick()
     case "sidebar":
       (workspace?.delegate as? Reader)?.toggleSidebar()

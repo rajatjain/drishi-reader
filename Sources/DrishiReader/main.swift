@@ -304,12 +304,17 @@ import UniformTypeIdentifiers
     libraryWindows.removeAll { $0 === w }
   }
 
-  func library(_ shelf: Shelf = .recent) {
-    if let w = activeWorkspace, let page = w.libraryPage {
+  func library(_ shelf: Shelf = .recent, from source: WorkspaceWindow? = nil) {
+    let workspace = source ?? activeWorkspace
+    let tabs = workspace?.tabbedWindows?.compactMap { $0 as? WorkspaceWindow } ?? []
+    let destination = workspace?.libraryPage != nil ? workspace : tabs.first { $0.libraryPage?.shelf == shelf }
+    if let window = destination, let page = window.libraryPage {
       page.shelf = shelf
-      w.makeKeyAndOrderFront(nil)
+      page.search = ""
+      window.makeKeyAndOrderFront(nil)
     } else {
-      showLibraryTab(in: activeWorkspace, shelf: shelf)
+      let store = (workspace?.delegate as? Reader)?.store ?? workspace?.epub?.store ?? .shared
+      showLibraryTab(in: workspace, shelf: shelf, store: store)
     }
   }
   @objc func documents() { library() }
@@ -362,7 +367,7 @@ import UniformTypeIdentifiers
     let file = group("File")
     for (s, sel, k) in [
       ("Open File…", #selector(pick), "o"), ("New Window", #selector(newWindow), "n"),
-      ("New Tab", #selector(newTab), "t"), ("Documents", #selector(documents), "l"),
+      ("New Tab", #selector(newTab), "t"), ("Home", #selector(documents), "l"),
       ("Google Drive…", #selector(driveLibrary), ""), ("Sync Now", #selector(sync), ""),
     ] { file.addItem(menuItem(s, sel, k, target: self)) }
     file.addItem(.separator())

@@ -111,3 +111,34 @@ import Testing
   reader.split.layoutSubtreeIfNeeded()
   #expect(abs(reader.split.arrangedSubviews[0].frame.width - width) < 0.5)
 }
+
+@Test @MainActor func homeToolbarReusesTabAlongsidePDFAndEPUB() throws {
+  _ = NSApplication.shared
+  let app = App.shared
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = Store(directory: directory)
+  let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("Fixtures")
+  let reader = try Reader(url: fixtures.appendingPathComponent("preservation/base.pdf"), store: store)
+  defer { reader.close() }
+  let pdf = try #require(reader.window as? WorkspaceWindow)
+  func pressHome(_ window: WorkspaceWindow) throws {
+    let item = try #require(window.toolbar?.items.first { $0.itemIdentifier.rawValue == "home" })
+    let action = try #require(item.action)
+    #expect(NSApp.sendAction(action, to: item.target, from: item))
+  }
+  try pressHome(pdf)
+  let home = try #require(pdf.tabbedWindows?.compactMap { $0 as? WorkspaceWindow }.first { $0.libraryPage?.shelf == .recent })
+  defer { home.close() }
+  #expect(home.title == "Home")
+  #expect(home.libraryPage?.store === store)
+  let epub = app.showLibraryTab(in: pdf, store: store)
+  defer { epub.close() }
+  epub.libraryPage?.open(fixtures.appendingPathComponent("river-guide.epub"))
+  try #require(epub.epub != nil)
+  try pressHome(epub)
+  let homes = epub.tabbedWindows?.compactMap { $0 as? WorkspaceWindow }.filter { $0.libraryPage?.shelf == .recent } ?? []
+  #expect(homes.count == 1 && homes.first === home)
+  #expect(epub.epub != nil && reader.window === pdf)
+}

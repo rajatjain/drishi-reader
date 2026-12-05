@@ -96,7 +96,12 @@ final class Store {
     sqlite3_busy_timeout(handle, 25)
     guard
       sqlite3_exec(
-        handle, "CREATE TABLE IF NOT EXISTS documents(path TEXT PRIMARY KEY, record BLOB NOT NULL)",
+        handle, """
+          CREATE TABLE IF NOT EXISTS documents(path TEXT PRIMARY KEY, record BLOB NOT NULL);
+          CREATE TABLE IF NOT EXISTS library_titles(path TEXT PRIMARY KEY, title TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS book_metadata(path TEXT PRIMARY KEY, stamp TEXT, metadata TEXT, authors TEXT);
+          CREATE TABLE IF NOT EXISTS author_names(id TEXT PRIMARY KEY, name TEXT NOT NULL);
+          """,
         nil, nil, nil) == SQLITE_OK
     else {
       let message = String(cString: sqlite3_errmsg(handle))
@@ -113,6 +118,119 @@ final class Store {
       return rows.values.sorted { $0.opened > $1.opened }
     }
   }
+  // Document saves replace the record blob. Keep user-chosen library titles independent.
+  func libraryTitles() -> [String: String] {
+    queue.sync {
+      var titles: [String: String] = [:]
+      var statement: OpaquePointer?
+      defer { sqlite3_finalize(statement) }
+      guard db != nil,
+            sqlite3_prepare_v2(db, "SELECT path, title FROM library_titles", -1, &statement, nil) == SQLITE_OK
+      else { return titles }
+      while sqlite3_step(statement) == SQLITE_ROW {
+        titles[String(cString: sqlite3_column_text(statement, 0))] = String(cString: sqlite3_column_text(statement, 1))
+      }
+      return titles
+    }
+  }
+
+  struct AuthorDetails {
+    var metadata = BookMetadata()
+    var override: [String]?
+    var authors: [String] { override ?? metadata.authors }
+  }
+
+  private func sql(_ query: String, _ values: [String?] = [], row: ((OpaquePointer) -> Void)? = nil) throws {
+    try connect()
+    var statement: OpaquePointer?
+    defer { sqlite3_finalize(statement) }
+    func failure() -> Failure { Failure(String(cString: sqlite3_errmsg(db))) }
+    guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK, let statement else { throw failure() }
+    for (index, value) in values.enumerated() {
+      let result = sqlite3_bind_text(statement, Int32(index + 1), value, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+      guard result == SQLITE_OK else { throw failure() }
+    }
+    var result = sqlite3_step(statement)
+    while result == SQLITE_ROW { row?(statement); result = sqlite3_step(statement) }
+    guard result == SQLITE_DONE else { throw failure() }
+  }
+
+  func authorDetails() -> [String: AuthorDetails] {
+    queue.sync {
+      var result: [String: AuthorDetails] = [:]
+      try? sql("SELECT path, metadata, authors FROM book_metadata") { stmt in
+        func decode<T: Decodable>(_ column: Int32, _ type: T.Type) -> T? {
+          guard let value = sqlite3_column_text(stmt, column) else { return nil }
+          return try? JSONDecoder().decode(type, from: Data(String(cString: value).utf8))
+        }
+        result[String(cString: sqlite3_column_text(stmt, 0))] = AuthorDetails(
+          metadata: decode(1, BookMetadata.self) ?? BookMetadata(), override: decode(2, [String].self))
+      }
+      return result
+    }
+  }
+
+  func knownAuthors() -> [String] {
+    queue.sync {
+      var names: [String] = []
+      try? sql("SELECT name FROM author_names") { names.append(String(cString: sqlite3_column_text($0, 0))) }
+      return names
+    }
+  }
+
+  private func rememberAuthors(_ names: [String]) throws {
+    for name in names {
+      try sql("INSERT OR IGNORE INTO author_names(id,name) VALUES(?,?)", [AuthorNames.key(name), name])
+    }
+  }
+
+  private func transaction(_ work: () throws -> Void) throws {
+    try sql("BEGIN IMMEDIATE")
+    do { try work(); try sql("COMMIT") }
+    catch { try? sql("ROLLBACK"); throw error }
+  }
+
+  func refreshMetadata(for url: URL) -> Bool {
+    guard let info = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+          let modified = info.contentModificationDate, let size = info.fileSize else { return false }
+    let stamp = "\(size)/\(modified.timeIntervalSince1970)"
+    let current = queue.sync {
+      var exists = false
+      try? sql("SELECT 1 FROM book_metadata WHERE path=? AND stamp=?", [url.path, stamp]) { _ in exists = true }
+      return exists
+    }
+    guard !current, let metadata = BookMetadata.read(url), let data = try? JSONEncoder().encode(metadata) else { return false }
+    do {
+      try queue.sync {
+        try transaction {
+          try sql("""
+            INSERT INTO book_metadata(path,stamp,metadata) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE
+            SET stamp=excluded.stamp, metadata=excluded.metadata
+            """, [url.path, stamp, String(decoding: data, as: UTF8.self)])
+          try rememberAuthors(metadata.authors)
+        }
+      }
+      return true
+    } catch { return false }
+  }
+
+  func setLibraryDetails(_ input: String, authors: [String]?, for url: URL) throws {
+    let title = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !title.isEmpty, !title.contains("\0") else { throw Failure("Enter a library title.") }
+    let names = AuthorNames.unique(authors ?? [])
+    guard !names.contains(where: { $0.contains("\0") }) else { throw Failure("Enter a valid author name.") }
+    let data = try JSONEncoder().encode(names)
+    try queue.sync {
+      try transaction {
+        try sql("INSERT OR REPLACE INTO library_titles(path,title) VALUES(?,?)", [url.path, title])
+        try sql("""
+          INSERT INTO book_metadata(path,authors) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET authors=excluded.authors
+          """, [url.path, names.isEmpty ? nil : String(decoding: data, as: UTF8.self)])
+        try rememberAuthors(names)
+      }
+    }
+  }
+
   private func storedEntries() -> [Entry] {
     guard db != nil else { return [] }
     var s: OpaquePointer?

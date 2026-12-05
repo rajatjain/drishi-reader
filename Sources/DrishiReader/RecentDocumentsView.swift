@@ -10,34 +10,48 @@ extension Entry {
 
 private extension FileRow {
   var url: URL { URL(fileURLWithPath: id) }
-  var resumePoint: String? {
-    if let epubPosition { return epubPosition.label }
-    guard let page = position?.page, page >= 0, page < Int.max else { return nil }
-    return "Page \(page + 1)"
-  }
+
 }
 
 struct RecentDocumentsView: View {
   let rows: [FileRow]
   let shelf: Shelf
   let showsThumbnails: Bool
-  let searching: Bool
+  let edit: (FileRow) -> Void
   let openingPath: String?
   let downloading: Set<String>
 
   private func opening(_ row: FileRow) -> Bool {
     openingPath == row.id || (openingPath != nil && openingPath == row.cachedPath) || (shelf == .drive && downloading.contains(row.id))
   }
-  private func subtitle(_ row: FileRow) -> String {
-    let continuing = shelf == .recent && !searching && rows.first?.id == row.id && row.resumePoint != nil
-    return [continuing ? "Continue Reading" : nil, row.openStatus, row.location].compactMap { $0 }.joined(separator: " · ")
+  @ViewBuilder private func authorLine(_ row: FileRow) -> some View {
+    if !row.authors.isEmpty {
+      Text(row.authors.formatted(.list(type: .and))).font(.subheadline).foregroundStyle(.secondary)
+    }
   }
+
   @ViewBuilder private func preview(_ row: FileRow, width: CGFloat) -> some View {
     ZStack {
       if shelf == .drive && row.cachedPath == nil {
         Image(systemName: "doc.richtext").foregroundStyle(.secondary).frame(width: width)
       } else { RecentThumbnail(url: row.cachedPath.map { URL(fileURLWithPath: $0) } ?? row.url, width: width) }
       if opening(row) { ProgressView().controlSize(.small).accessibilityLabel("Opening " + row.name) }
+    }
+  }
+
+  @ViewBuilder private func editAction(_ row: FileRow) -> some View {
+    if shelf != .drive { Button("Edit Library Details…") { edit(row) } }
+  }
+
+  @ViewBuilder private func detailsMenu(_ row: FileRow) -> some View {
+    if shelf != .drive {
+      Menu { editAction(row) } label: {
+        Image(systemName: "ellipsis").frame(width: 26, height: 24).contentShape(Rectangle())
+      }
+      .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+      .background(.regularMaterial, in: Capsule())
+      .accessibilityLabel("More options for " + row.name)
+      .help("More options for " + row.name)
     }
   }
 
@@ -63,36 +77,44 @@ struct RecentDocumentsView: View {
                   .padding(.vertical, 8)
                   .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                 Text(row.name).font(.body.weight(.medium)).lineLimit(2).truncationMode(.middle)
-                Text(subtitle(row)).font(.caption).foregroundStyle(.secondary)
-                if let point = row.resumePoint { Text(point).font(.caption) }
-                Text(row.detail).font(.caption).foregroundStyle(.secondary)
+                authorLine(row)
+                if shelf == .drive { Text(row.detail).font(.caption).foregroundStyle(.secondary) }
+                else {
+                  Text([row.metadata.pages.map { "\($0) pages" }, "Opened " + row.detail].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                }
               }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).help(row.name)
+              .contextMenu { editAction(row) }
+              .overlay(alignment: .topTrailing) { detailsMenu(row).padding(5) }
           }
         }
       } else {
         HStack(spacing: 10) {
           Text("Name").frame(maxWidth: .infinity, alignment: .leading)
-          Text("Resume point").frame(width: 108, alignment: .leading)
+          if shelf != .drive { Text("Pages").frame(width: 60, alignment: .trailing) }
           Text(shelf == .drive ? "Status" : "Last opened").frame(width: 106, alignment: .trailing)
+          if shelf != .drive { Color.clear.frame(width: 26, height: 1) }
         }.font(.caption).foregroundStyle(.secondary).padding(.bottom, 5)
         ForEach(files) { row in
           Divider()
-          Button(action: row.action) {
-            HStack(spacing: 10) {
-              preview(row, width: 32)
-              VStack(alignment: .leading, spacing: 3) {
-                Text(row.name).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                Text(subtitle(row))
-                  .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-              }
-              Spacer(minLength: 0)
-              Text(row.resumePoint ?? "—").font(.caption).foregroundStyle(.secondary)
-                .frame(width: 108, alignment: .leading)
-              Text(row.detail).font(.caption).foregroundStyle(.secondary)
-                .frame(width: 106, alignment: .trailing)
-            }.padding(.vertical, 6).contentShape(Rectangle())
-          }.buttonStyle(.plain).disabled(opening(row))
+          HStack(spacing: 10) {
+            Button(action: row.action) {
+              HStack(spacing: 10) {
+                preview(row, width: 32)
+                VStack(alignment: .leading, spacing: 3) {
+                  Text(row.name).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                  authorLine(row)
+                }
+                Spacer(minLength: 0)
+                if shelf != .drive { Text(row.metadata.pages.map(String.init) ?? "—").font(.caption).frame(width: 60, alignment: .trailing) }
+                Text(row.detail).font(.caption).foregroundStyle(.secondary)
+                  .frame(width: 106, alignment: .trailing)
+              }.padding(.vertical, 6).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(opening(row))
+              .contextMenu { editAction(row) }
+            detailsMenu(row)
+          }
         }
       }
     }

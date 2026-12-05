@@ -18,7 +18,7 @@ struct EPUBPosition: Codable {
 // preferences cross the bridge. A CFI belongs to the exact edition that produced it.
 @MainActor final class EPUBReader: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMessageHandler {
   let url: URL
-  private let store: Store
+  let store: Store
   weak var webView: WKWebView?
   static let shell = Bundle.module.url(forResource: "reader", withExtension: "html", subdirectory: "Resources/EPUB")
   @Published var appearanceTab = false
