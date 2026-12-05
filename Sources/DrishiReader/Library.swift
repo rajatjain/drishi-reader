@@ -21,6 +21,11 @@ enum Shelf: String, CaseIterable, Identifiable {
 }
 struct FileRow: Identifiable {
   let id, name, detail: String
+  var displayTitle: String {
+    let suffix = (name as NSString).pathExtension
+    guard ["pdf", "epub"].contains(suffix.lowercased()), name.count > suffix.count + 1 else { return name }
+    return String(name.dropLast(suffix.count + 1))
+  }
   var position: Position? = nil
   var epubPosition: EPUBPosition? = nil
   var cachedPath: String? = nil

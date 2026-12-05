@@ -42,7 +42,7 @@ struct LibraryDetailsEditor: View {
     self.row = row
     self.store = store
     known = store.knownAuthors()
-    _title = ViewState(initialValue: row.name)
+    _title = ViewState(initialValue: row.displayTitle)
     _authors = ViewState(initialValue: row.authors)
   }
 

@@ -31,12 +31,12 @@ struct RecentDocumentsView: View {
     }
   }
 
-  @ViewBuilder private func preview(_ row: FileRow, width: CGFloat) -> some View {
+  @ViewBuilder private func preview(_ row: FileRow, width: CGFloat, fillsCover: Bool = false) -> some View {
     ZStack {
       if shelf == .drive && row.cachedPath == nil {
         Image(systemName: "doc.richtext").foregroundStyle(.secondary).frame(width: width)
-      } else { RecentThumbnail(url: row.cachedPath.map { URL(fileURLWithPath: $0) } ?? row.url, width: width) }
-      if opening(row) { ProgressView().controlSize(.small).accessibilityLabel("Opening " + row.name) }
+      } else { RecentThumbnail(url: row.cachedPath.map { URL(fileURLWithPath: $0) } ?? row.url, width: width, fillsCover: fillsCover) }
+      if opening(row) { ProgressView().controlSize(.small).accessibilityLabel("Opening " + row.displayTitle) }
     }
   }
 
@@ -54,8 +54,8 @@ struct RecentDocumentsView: View {
       }
       .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
       .background(.regularMaterial, in: Capsule())
-      .accessibilityLabel("More options for " + row.name)
-      .help("More options for " + row.name)
+      .accessibilityLabel("More options for " + row.displayTitle)
+      .help("More options for " + row.displayTitle)
     }
   }
 
@@ -72,15 +72,14 @@ struct RecentDocumentsView: View {
     if !files.isEmpty {
       Text(title).font(.title3.bold()).padding(.top, 16).padding(.bottom, 8)
       if showsThumbnails {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 16)], alignment: .leading, spacing: 18) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 156, maximum: 156), spacing: 16, alignment: .topLeading)], alignment: .leading, spacing: 18) {
           ForEach(files) { row in
             Button(action: row.action) {
               VStack(alignment: .leading, spacing: 6) {
-                preview(row, width: 148)
-                  .frame(maxWidth: .infinity)
-                  .padding(.vertical, 8)
-                  .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                Text(row.name).font(.body.weight(.medium)).lineLimit(2).truncationMode(.middle)
+                preview(row, width: 156, fillsCover: true)
+                  .frame(width: 156, height: 208)
+                  .clipShape(RoundedRectangle(cornerRadius: 4))
+                Text(row.displayTitle).font(.body.weight(.medium)).lineLimit(2).truncationMode(.middle)
                 authorLine(row)
                 if shelf == .drive { Text(row.detail).font(.caption).foregroundStyle(.secondary) }
                 else {
@@ -88,7 +87,7 @@ struct RecentDocumentsView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 }
               }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).help(row.name)
+            }.buttonStyle(.plain).help(row.displayTitle)
               .contextMenu { documentActions(row) }
               .overlay(alignment: .topTrailing) { detailsMenu(row).padding(5) }
           }
@@ -107,7 +106,7 @@ struct RecentDocumentsView: View {
               HStack(spacing: 10) {
                 preview(row, width: 32)
                 VStack(alignment: .leading, spacing: 3) {
-                  Text(row.name).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                  Text(row.displayTitle).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
                   authorLine(row)
                 }
                 Spacer(minLength: 0)
@@ -128,20 +127,22 @@ struct RecentDocumentsView: View {
 private struct RecentThumbnail: View {
   let url: URL
   let width: CGFloat
+  let fillsCover: Bool
+  private var height: CGFloat { fillsCover ? width * 4 / 3 : width * 1.3 }
   @ViewState private var thumbnail: NSImage?
 
   var body: some View {
     Group {
       if let thumbnail {
-        Image(nsImage: thumbnail).resizable().scaledToFit()
+        Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: fillsCover ? .fill : .fit)
       } else {
         Image(systemName: url.isEPUB ? "book.closed" : "doc.richtext")
           .font(.system(size: width * 0.7)).foregroundStyle(.secondary)
       }
-    }.frame(width: width, height: width * 1.3).accessibilityHidden(true)
+    }.frame(width: width, height: height).accessibilityHidden(true)
       .task(id: url) {
         thumbnail = nil
-        let size = CGSize(width: width * 2, height: width * 2.6)
+        let size = CGSize(width: width * 2, height: height * 2)
         let image: NSImage?
         if url.isEPUB {
           let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: 1, representationTypes: .thumbnail)
