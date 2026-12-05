@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import PDFKit
 import SwiftUI
 import QuartzCore
@@ -282,6 +283,51 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     readingWork = work
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
   }
+  func saveCurrentPagePNG() {
+    guard let window, let page = canvas.currentPage else { return }
+    let box = canvas.displayBox
+    let panel = NSSavePanel()
+    panel.allowedContentTypes = [.png]
+    panel.nameFieldStringValue = "\(url.deletingPathExtension().lastPathComponent) - Page \(pdf.index(for: page) + 1).png"
+    panel.beginSheetModal(for: window) { response in
+      guard response == .OK, let destination = panel.url else { return }
+      do {
+        try Self.pagePNG(page, box: box).write(to: destination, options: .atomic)
+      } catch { alert(error) }
+    }
+  }
+
+  static func pagePNG(_ page: PDFPage, box: PDFDisplayBox) throws -> Data {
+    let bounds = page.bounds(for: box)
+    let rotated = page.rotation % 180 != 0
+    let width = rotated ? bounds.height : bounds.width
+    let height = rotated ? bounds.width : bounds.height
+    guard width.isFinite, height.isFinite, width > 0, height > 0 else {
+      throw Failure("This page has invalid dimensions.")
+    }
+    // Render at 144 dpi, with a memory bound for oversized sheets.
+    let scale = min(2, 4096 / max(width, height))
+    let pixelsWide = max(1, Int(ceil(width * scale)))
+    let pixelsHigh = max(1, Int(ceil(height * scale)))
+    guard let context = CGContext(data: nil, width: pixelsWide, height: pixelsHigh,
+      bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+      throw Failure("Could not create an image for this page.")
+    }
+    context.setFillColor(gray: 1, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: pixelsWide, height: pixelsHigh))
+    context.scaleBy(x: scale, y: scale)
+    page.draw(with: box, to: context)
+    let data = NSMutableData()
+    guard let image = context.makeImage(),
+          let writer = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
+      throw Failure("Could not create the PNG.")
+    }
+    CGImageDestinationAddImage(writer, image, nil)
+    guard CGImageDestinationFinalize(writer) else { throw Failure("Could not encode this page as a PNG.") }
+    return data as Data
+  }
+
   @objc func pageChanged() {
     let i = canvas.currentPage.map { pdf.index(for: $0) } ?? 0
     readingPane.refresh()

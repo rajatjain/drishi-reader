@@ -51,6 +51,7 @@ private final class MarkHoverView: NSView {
   private let hover = MarkHoverView()
   private var monitor: Any?
   private var pending: DispatchWorkItem?
+  private var presentedClipBounds: CGRect?
   private var down: CGPoint?
   private var heldSelection: PDFSelection?
   private var choosingColorFor: PDFAnnotationSubtype?
@@ -95,6 +96,7 @@ private final class MarkHoverView: NSView {
     closeCustom()
     surface?.removeFromSuperview()
     surface = nil
+    presentedClipBounds = nil
     pointer.removeFromSuperview()
     choosingColorFor = nil
     heldSelection = nil
@@ -104,8 +106,16 @@ private final class MarkHoverView: NSView {
   @objc private func windowResigned() {
     if customPopover?.isShown != true { dismiss() }
   }
-  @objc private func viewportChanged() {
-    if surface != nil { dismiss() }
+  @objc private func viewportChanged(_ notification: Notification) {
+    guard surface != nil else { return }
+    if let clip = notification.object as? NSClipView, let original = presentedClipBounds,
+       clip.bounds.size == original.size {
+      // Rebuilding a material's layer can snap the clip origin to the pixel grid.
+      let pixel = 1 / (clip.window?.backingScaleFactor ?? 1)
+      if abs(clip.bounds.minX - original.minX) <= pixel,
+         abs(clip.bounds.minY - original.minY) <= pixel { return }
+    }
+    dismiss()
   }
   private func mark(at p: CGPoint) -> PDFAnnotation? {
     guard canvas.visibleRect.contains(p), let page = canvas.page(for: p, nearest: false) else { return nil }
@@ -283,6 +293,7 @@ private final class MarkHoverView: NSView {
     pointer.frame = CGRect(x: tipX - 5, y: showAbove ? toolbar.frame.minY - 5 : toolbar.frame.maxY - 1,
                            width: 10, height: 6)
     pane.addSubview(pointer, positioned: .above, relativeTo: toolbar)
+    presentedClipBounds = canvas.documentView?.enclosingScrollView?.contentView.bounds
     surface = toolbar
   }
   private func toolSymbol(_ name: String) -> NSImage? {

@@ -61,7 +61,7 @@ final class WorkspaceToolbar: NSToolbar, NSToolbarDelegate {
       let controls = NSHostingView(rootView: WorkspaceTabActions(strip: workspace.workspaceTabs))
       controls.frame.size = controls.fittingSize
       item.view = controls
-      item.label = "Search, sidebar, and add file"
+      item.label = "Workspace actions"
       item.visibilityPriority = .user
       item.isBordered = false
     case "restart":

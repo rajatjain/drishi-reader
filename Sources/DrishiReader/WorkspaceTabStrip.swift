@@ -108,10 +108,19 @@ private struct WorkspaceTabRow: View {
 
 struct WorkspaceTabActions: View {
   @ObservedObject var strip: WorkspaceTabStrip
+  @Environment(\.colorScheme) private var colorScheme
   @ViewState private var searchingLibrary = false
   var body: some View {
     HStack(spacing: 5) {
       Divider().frame(height: 18)
+      if let reader = strip.workspace?.delegate as? Reader {
+        control("camera", label: "Save current page as PNG…") { reader.saveCurrentPagePNG() }
+      }
+      control(colorScheme == .dark ? "sun.max" : "moon",
+              label: colorScheme == .dark ? "Switch to light mode" : "Switch to dark mode") {
+        defaults.set(colorScheme == .dark ? "Light" : "Dark", forKey: "mode")
+        App.shared.appearance()
+      }
       control("magnifyingglass", label: strip.workspace?.libraryPage == nil ? "Find in document" : "Search library") {
         if strip.workspace?.libraryPage != nil { searchingLibrary.toggle() }
         else {
