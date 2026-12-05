@@ -62,8 +62,9 @@ struct LibraryView: View {
     let shelf = page.shelf ?? .recent
     if shelf == .drive {
       let cache = entries.filter { $0.driveID != nil && $0.account == drive.credentials?.account }
+      let removed = drive.credentials.map { page.store.removedDriveIDs(account: $0.account) } ?? []
       let files =
-        drive.files
+        drive.files.filter { !removed.contains($0.id) }
         + cache.compactMap { e in
           e.driveID.flatMap { id in
             drive.files.contains(where: { $0.id == id }) ? nil : DriveFile(id: id, name: e.name)
@@ -93,6 +94,12 @@ struct LibraryView: View {
         action: { page.open(URL(fileURLWithPath: e.path)) })
     }
   }
+  private func remove(_ row: FileRow) {
+    let path = row.cachedPath ?? row.id
+    do { try App.shared.removeFromLibrary(URL(fileURLWithPath: path), store: page.store) }
+    catch { NSAlert(error: error).runModal() }
+  }
+
   private func editDetails(_ row: FileRow) {
     let store = page.store
     Task {
@@ -185,7 +192,7 @@ struct LibraryView: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         RecentDocumentsView(rows: rows, shelf: page.shelf ?? .recent,
-          showsThumbnails: page.shelf == .recent && showsThumbnails, edit: editDetails,
+          showsThumbnails: page.shelf == .recent && showsThumbnails, edit: editDetails, remove: remove,
           openingPath: page.opening?.path, downloading: drive.opening)
       }
       if page.shelf == .drive {

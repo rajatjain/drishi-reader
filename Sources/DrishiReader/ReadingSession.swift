@@ -70,7 +70,7 @@ struct ReadingSession: Codable {
       var parent: WorkspaceWindow?
       var selected: WorkspaceWindow?
       for (index, tab) in group.tabs.enumerated() {
-        if let path = tab.path, !FileManager.default.isReadableFile(atPath: path) { continue }
+        if let path = tab.path, !FileManager.default.isReadableFile(atPath: path) || store.isRemoved(URL(fileURLWithPath: path)) { continue }
         let shelf = tab.shelf.flatMap(Shelf.init(rawValue:)) ?? .recent
         let window = app.showLibraryTab(in: parent, shelf: shelf, store: store, pending: tab.path == nil ? nil : tab)
         if index == group.selected { selected = window }

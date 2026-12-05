@@ -142,3 +142,47 @@ import Testing
   #expect(homes.count == 1 && homes.first === home)
   #expect(epub.epub != nil && reader.window === pdf)
 }
+
+@Test @MainActor func removingLibraryDocumentsClosesTabsAndSurvivesLateWrites() throws {
+  _ = NSApplication.shared
+  let app = App.shared
+  let files = FileManager.default
+  let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? files.removeItem(at: root) }
+  let store = Store(directory: root)
+  let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("Fixtures")
+  let home = app.showLibraryTab(in: nil, store: store)
+  defer { home.close() }
+  for name in ["preservation/base.pdf", "river-guide.epub"] {
+    let source = fixtures.appendingPathComponent(name)
+    let url = root.appendingPathComponent(source.lastPathComponent)
+    let bytes = try Data(contentsOf: source)
+    try bytes.write(to: url)
+    let entry = Entry(path: url.path, name: url.lastPathComponent, driveID: "fixture-id", account: "fixture-account", opened: Date())
+    store.put(entry)
+    try store.setLibraryDetails("Custom title", authors: nil, for: url)
+    let tab = app.showLibraryTab(in: home, store: store)
+    app.open(url, from: tab)
+    let pending = app.showLibraryTab(in: home, store: store, pending: ReadingSession.Tab(path: url.path))
+    try app.removeFromLibrary(url, store: store)
+    #expect(!app.libraryWindows.contains(pending))
+    #expect(!app.readers.contains { $0.window === tab })
+    #expect(!app.libraryWindows.contains(tab))
+    #expect(app.libraryWindows.contains(home))
+    store.put(entry)
+    let reopenedStore = Store(directory: root)
+    #expect(!reopenedStore.entries().contains { $0.path == url.path })
+    #expect(reopenedStore.removedDriveIDs(account: "fixture-account").contains("fixture-id"))
+    #expect(reopenedStore.removedDriveIDs(account: "other").isEmpty)
+    #expect(try Data(contentsOf: url) == bytes)
+    let count = app.libraryWindows.count
+    ReadingSession(legacy: [[url.path]]).restore(in: app, store: store)
+    #expect(app.libraryWindows.count == count)
+    let newTab = app.showLibraryTab(in: home, store: store)
+    app.open(url, from: newTab)
+    #expect(store.entries().contains { $0.path == url.path })
+    #expect(store.libraryTitles()[url.path] == "Custom title")
+    newTab.close()
+  }
+}

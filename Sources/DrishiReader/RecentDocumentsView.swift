@@ -18,6 +18,7 @@ struct RecentDocumentsView: View {
   let shelf: Shelf
   let showsThumbnails: Bool
   let edit: (FileRow) -> Void
+  let remove: (FileRow) -> Void
   let openingPath: String?
   let downloading: Set<String>
 
@@ -39,13 +40,16 @@ struct RecentDocumentsView: View {
     }
   }
 
-  @ViewBuilder private func editAction(_ row: FileRow) -> some View {
+  @ViewBuilder private func documentActions(_ row: FileRow) -> some View {
     if shelf != .drive { Button("Edit Library Details…") { edit(row) } }
+    if shelf != .drive || row.cachedPath != nil {
+      Button("Remove from Library", role: .destructive) { remove(row) }
+    }
   }
 
   @ViewBuilder private func detailsMenu(_ row: FileRow) -> some View {
-    if shelf != .drive {
-      Menu { editAction(row) } label: {
+    if shelf != .drive || row.cachedPath != nil {
+      Menu { documentActions(row) } label: {
         Image(systemName: "ellipsis").frame(width: 26, height: 24).contentShape(Rectangle())
       }
       .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -85,7 +89,7 @@ struct RecentDocumentsView: View {
                 }
               }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).help(row.name)
-              .contextMenu { editAction(row) }
+              .contextMenu { documentActions(row) }
               .overlay(alignment: .topTrailing) { detailsMenu(row).padding(5) }
           }
         }
@@ -112,7 +116,7 @@ struct RecentDocumentsView: View {
                   .frame(width: 106, alignment: .trailing)
               }.padding(.vertical, 6).contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(opening(row))
-              .contextMenu { editAction(row) }
+              .contextMenu { documentActions(row) }
             detailsMenu(row)
           }
         }

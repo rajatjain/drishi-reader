@@ -78,7 +78,7 @@ final class WorkspaceWindow: NSWindow {
     Task {
       defer { opening = nil }
       let pdf = await Task.detached(priority: .userInitiated) { PDFDocument(url: url) }.value
-      guard window.libraryPage === self else { return }
+      guard window.libraryPage === self, !store.isRemoved(url) else { return }
       guard let pdf else { alert(Failure("This file could not be opened as a PDF.")); return }
       App.shared.open(url, from: window, document: pdf)
     }

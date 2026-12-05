@@ -130,6 +130,21 @@ import UniformTypeIdentifiers
     readers.removeAll { $0 === reader }
     model.revision += 1
   }
+  func removeFromLibrary(_ url: URL, store: Store) throws {
+    let target = url.standardizedFileURL
+    let matching = readers.filter { $0.store === store && $0.url.standardizedFileURL == target }
+    guard matching.allSatisfy({ $0.permitClose() }) else { return }
+    try store.removeFromLibrary(target)
+    for reader in matching { reader.close() }
+    for window in libraryWindows {
+      let openBook = window.epub?.store === store && window.epub?.url.standardizedFileURL == target
+      let pending = window.pendingStore === store && window.representedURL?.standardizedFileURL == target
+      if openBook || pending { window.close() }
+    }
+    model.revision += 1
+    saveWorkspace()
+  }
+
   func open(_ url: URL) { open(url, from: activeWorkspace) }
 
   func open(_ url: URL, from parent: WorkspaceWindow?, document: PDFDocument? = nil, sessionTab: ReadingSession.Tab? = nil, prepared: [PDFPage]? = nil) {
@@ -151,6 +166,7 @@ import UniformTypeIdentifiers
       if url.isEPUB {
         let window = reusable ?? showLibraryTab(in: parent)
         let store = window.pendingStore ?? window.libraryPage?.store ?? .shared
+        if sessionTab == nil { try store.addBackToLibrary(url) }
         let epub = EPUBReader(url: url.standardizedFileURL, store: store)
         epub.appearanceTab = sessionTab?.epubAppearance ?? false
         epub.sidebarHidden = sessionTab?.sidebarHidden ?? false
@@ -184,6 +200,7 @@ import UniformTypeIdentifiers
       window.makeKeyAndOrderFront(nil)
       if let previousFrame, !window.styleMask.contains(.fullScreen) { window.setFrame(previousFrame, display: true) }
       if let sessionTab { reader.finishOpening(sessionTab, position: reader.entry.position) }
+      if sessionTab == nil { try reader.store.addBackToLibrary(url) }
       model.revision += 1
     } catch {
       if parent?.pendingTab != nil { parent?.close() }
@@ -204,6 +221,7 @@ import UniformTypeIdentifiers
     guard !assemblingSession, w.loadTask == nil, let tab = w.pendingTab, let path = tab.path,
           let store = w.pendingStore, let surface = w.contentView as? PendingDocumentView else { return }
     let url = URL(fileURLWithPath: path).standardizedFileURL
+    guard !store.isRemoved(url) else { return }
     if url.isEPUB { open(url, from: w, sessionTab: tab); return }
     let revision = RenderRevision(url)
     let position = store.entry(url)?.position

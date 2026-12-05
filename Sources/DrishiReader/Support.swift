@@ -98,6 +98,7 @@ final class Store {
       sqlite3_exec(
         handle, """
           CREATE TABLE IF NOT EXISTS documents(path TEXT PRIMARY KEY, record BLOB NOT NULL);
+          CREATE TABLE IF NOT EXISTS removed_documents(path TEXT PRIMARY KEY, drive_id TEXT, account TEXT);
           CREATE TABLE IF NOT EXISTS library_titles(path TEXT PRIMARY KEY, title TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS book_metadata(path TEXT PRIMARY KEY, stamp TEXT, metadata TEXT, authors TEXT);
           CREATE TABLE IF NOT EXISTS author_names(id TEXT PRIMARY KEY, name TEXT NOT NULL);
@@ -111,13 +112,48 @@ final class Store {
     db = handle
   }
   deinit { sqlite3_close(db) }
-  func entries() -> [Entry] {
+  func entries(includeRemoved: Bool = false) -> [Entry] {
     queue.sync {
       var rows = Dictionary(uniqueKeysWithValues: storedEntries().map { ($0.path, $0) })
       rows.merge(pending) { _, new in new }
+      if !includeRemoved {
+        try? sql("SELECT path FROM removed_documents") { rows.removeValue(forKey: String(cString: sqlite3_column_text($0, 0))) }
+      }
       return rows.values.sorted { $0.opened > $1.opened }
     }
   }
+  func removeFromLibrary(_ url: URL) throws {
+    try queue.sync {
+      let path = url.standardizedFileURL.path
+      let entry = pending[path] ?? storedEntry(url)
+      try sql("INSERT OR REPLACE INTO removed_documents(path,drive_id,account) VALUES(?,?,?)", [path, entry?.driveID, entry?.account])
+    }
+  }
+
+  func isRemoved(_ url: URL) -> Bool {
+    queue.sync {
+      var removed = false
+      try? sql("SELECT 1 FROM removed_documents WHERE path=?", [url.standardizedFileURL.path]) { _ in removed = true }
+      return removed
+    }
+  }
+
+  func removedDriveIDs(account: String) -> Set<String> {
+    queue.sync {
+      var ids = Set<String>()
+      try? sql("SELECT drive_id FROM removed_documents WHERE account=? AND drive_id IS NOT NULL", [account]) {
+        ids.insert(String(cString: sqlite3_column_text($0, 0)))
+      }
+      return ids
+    }
+  }
+
+  func addBackToLibrary(_ url: URL) throws {
+    if isRemoved(url) {
+      try queue.sync { try sql("DELETE FROM removed_documents WHERE path=?", [url.standardizedFileURL.path]) }
+    }
+  }
+
   // Document saves replace the record blob. Keep user-chosen library titles independent.
   func libraryTitles() -> [String: String] {
     queue.sync {

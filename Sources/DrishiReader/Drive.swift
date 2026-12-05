@@ -227,6 +227,7 @@ struct SyncState: Codable {
       do {
         let m = try await meta(f.id)
         let data = try await download(f.id, m)
+        guard !store.isRemoved(url) else { return }
         try FileManager.default.createDirectory(
           at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: baseURL(url), options: .atomic)
@@ -305,7 +306,7 @@ struct SyncState: Codable {
         }
       }
       let account = credentials?.account
-      for e in store.entries() where e.driveID != nil && e.account == account {
+      for e in store.entries(includeRemoved: true) where e.driveID != nil && e.account == account {
         guard credentials?.account == account else { break }
         do { try await sync(e) } catch {
           App.shared.readers.first { $0.url.path == e.path }?.cloudLabel.stringValue =
@@ -526,7 +527,7 @@ struct SyncState: Codable {
   }
   func manual() {
     heldUploads.removeAll()  // Retry delta transfer after a deployment or connectivity change.
-    for e in store.entries() where e.account == credentials?.account && e.driveID != nil {
+    for e in store.entries(includeRemoved: true) where e.account == credentials?.account && e.driveID != nil {
       let url = URL(fileURLWithPath: e.path)
       if var s = try? JSONDecoder().decode(SyncState.self, from: Data(contentsOf: stateURL(url))),
         s.conflict != nil
