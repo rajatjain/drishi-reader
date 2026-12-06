@@ -35,6 +35,12 @@ Open a local EPUB from Finder, Open File (⌘O), or Home. EPUB and PDF documents
 - **⌘S** writes edits to the PDF. A small cobalt dot marks unsaved edits in the title and tab. **⌘Z** undoes an edit and **⇧⌘Z** redoes it before saving. Deleting a highlight created since the last save clears the dot when it cancels the last outstanding edit. Closing prompts to save, discard, or keep editing.
 - Settings offers system, light, and dark color modes, four Drishi Feed palettes, and native toolbar appearances. Liquid Glass requires macOS 26 or later. The selection tools, annotation editor, and bottom reading controls share the window appearance. Regular uses a solid surface. Liquid Glass uses native glass. macOS controls system sheets and accessibility effects. Dark page rendering is display-only and affects embedded images.
 
+## Recognize printed text in PDFs
+
+In **Settings → Text Recognition**, enter a Google Cloud API key from a billing-enabled project with Cloud Vision API enabled. Restrict the key to Cloud Vision API. **Save & Test** sends a built-in sample image for recognition and saves the key to macOS Keychain after Google reads the sample successfully.
+
+Select a passage and click **Recognize text** after Strikethrough in the floating toolbar. For scanned pages, click **Recognize area** beside the camera and drag across one page. Escape cancels area selection. Both actions send the selected image to Google Cloud Vision and show editable text with **Copy text**. Removing the key hides both actions. Settings counts successful passage requests on this Mac by calendar month and links to Google Cloud Billing. The sample test uses an OCR request and is excluded from the selection count.
+
 ## Connect Google Drive
 
 Local PDFs work without setup. To enable Google sign-in for your own build, enable the Drive API in your Google Cloud project, configure its OAuth consent screen, and download a **Desktop app** OAuth client JSON. Bundle this configuration at build time. Readers then select Sign in with Google and continue in their browser. Builds without a bundled client support local reading and display Drive as unavailable.

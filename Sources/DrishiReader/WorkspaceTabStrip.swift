@@ -115,6 +115,10 @@ struct WorkspaceTabActions: View {
       Divider().frame(height: 18)
       if let reader = strip.workspace?.delegate as? Reader {
         control("camera", label: "Save current page as PNG…") { reader.saveCurrentPagePNG() }
+        if reader.vision.enabled {
+          control("viewfinder", label: "Recognize area") { reader.toggleRecognitionArea() }
+            .foregroundStyle(reader.recognitionArea == nil ? Color.primary : Color.accentColor)
+        }
       }
       control(colorScheme == .dark ? "sun.max" : "moon",
               label: colorScheme == .dark ? "Switch to light mode" : "Switch to dark mode") {

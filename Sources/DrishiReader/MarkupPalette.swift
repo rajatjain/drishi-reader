@@ -133,7 +133,9 @@ private final class MarkHoverView: NSView {
     }
   }
   private func handle(_ event: NSEvent) -> NSEvent? {
-    guard event.window === reader.window else { return event }
+    guard reader.recognitionArea == nil, event.window === reader.window else { return event }
+    if event.type != .keyDown, let panel = reader.recognitionHost,
+       panel.bounds.contains(panel.convert(event.locationInWindow, from: nil)) { down = nil; return event }
     if event.type != .keyDown, let surface,
        surface.bounds.contains(surface.convert(event.locationInWindow, from: nil)) {
       down = nil
@@ -171,6 +173,7 @@ private final class MarkHoverView: NSView {
     return event
   }
   func updatePointer(for event: NSEvent) {
+    if let area = reader.recognitionArea, area.bounds.contains(area.convert(event.locationInWindow, from: nil)) { NSCursor.crosshair.set(); return }
     let location = event.locationInWindow
     if let surface, surface.visibleRect.contains(surface.convert(location, from: nil)) {
       NSCursor.arrow.set()
@@ -307,6 +310,22 @@ private final class MarkHoverView: NSView {
     var row = NSStackView()
     row.spacing = 3
     rows.addArrangedSubview(row)
+    func append(_ item: NSView) {
+      if !row.arrangedSubviews.isEmpty {
+        if row.fittingSize.width + item.fittingSize.width + 2 * row.spacing + 1 > availableWidth {
+          row = NSStackView()
+          row.spacing = 3
+          rows.addArrangedSubview(row)
+        } else {
+          let rule = NSBox()
+          rule.boxType = .separator
+          rule.widthAnchor.constraint(equalToConstant: 1).isActive = true
+          rule.heightAnchor.constraint(equalToConstant: 15).isActive = true
+          row.addArrangedSubview(rule)
+        }
+      }
+      row.addArrangedSubview(item)
+    }
     for (name, type, symbol) in markTools {
       let icon = toolSymbol(symbol)
       let action = MarkupButton(name, image: icon, width: nil, height: 30, showsTitle: true) { [weak self] _ in
@@ -321,20 +340,17 @@ private final class MarkHoverView: NSView {
       dot.setAccessibilityValue(markupSwatches.first(where: { matches(ink, $0.1) })?.0 ?? ink.accessibilityName)
       let group = NSStackView(views: [action, dot])
       group.spacing = 0
-      if !row.arrangedSubviews.isEmpty {
-        if row.fittingSize.width + group.fittingSize.width + 2 * row.spacing + 1 > availableWidth {
-          row = NSStackView()
-          row.spacing = 3
-          rows.addArrangedSubview(row)
-        } else {
-          let rule = NSBox()
-          rule.boxType = .separator
-          rule.widthAnchor.constraint(equalToConstant: 1).isActive = true
-          rule.heightAnchor.constraint(equalToConstant: 15).isActive = true
-          row.addArrangedSubview(rule)
+      append(group)
+    }
+    if reader.vision.enabled {
+      append(MarkupButton("Recognize text", image: toolSymbol("text.viewfinder"), width: nil, height: 30, showsTitle: true) { [weak self] _ in
+        guard let self, let selection = heldSelection else { return }
+        let lines = selection.selectionsByLine()
+        let regions = selection.pages.map { page in
+          RecognitionRegion(page: page, lines: lines.filter { $0.pages.contains(page) }.map { $0.bounds(for: page) })
         }
-      }
-      row.addArrangedSubview(group)
+        reader.recognize(regions)
+      })
     }
     return rows
   }

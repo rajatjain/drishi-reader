@@ -269,6 +269,7 @@ struct SettingsView: View {
           "Local PDFs and EPUBs remember your place on this Mac. Opened Drive PDFs remain available offline."
         ).font(Font(InterfaceFont.secondary)).foregroundStyle(.secondary)
       }.tabItem { Label("View", systemImage: "book") }
+      VisionSettings().tabItem { Label("Text Recognition", systemImage: "text.viewfinder") }
       Form {
         if let c = drive.credentials {
           LabeledContent("Google Drive", value: c.account)

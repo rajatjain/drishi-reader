@@ -9,6 +9,7 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
   private let stack = NSStackView()
   lazy var controls = ReaderToolbarSurface(content: stack)
   private var findHost: NSHostingView<DocumentFindBar>?
+  var canvasTrailing: NSLayoutConstraint!
   private var canvasTop: NSLayoutConstraint!
   private var results: [PDFSelection] = []
   private var resultIndex = 0
@@ -89,9 +90,10 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
     items.forEach(stack.addArrangedSubview)
     controls.measure()
     for v in [canvas, controls] { v.translatesAutoresizingMaskIntoConstraints = false }
+    canvasTrailing = canvas.trailingAnchor.constraint(equalTo: trailingAnchor)
     canvasTop = canvas.topAnchor.constraint(equalTo: topAnchor)
     NSLayoutConstraint.activate([
-      canvas.leadingAnchor.constraint(equalTo: leadingAnchor), canvas.trailingAnchor.constraint(equalTo: trailingAnchor),
+      canvas.leadingAnchor.constraint(equalTo: leadingAnchor), canvasTrailing,
       canvasTop, canvas.bottomAnchor.constraint(equalTo: bottomAnchor),
       controls.centerXAnchor.constraint(equalTo: centerXAnchor), controls.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
       controls.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 4),

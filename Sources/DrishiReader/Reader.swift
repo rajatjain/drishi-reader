@@ -35,6 +35,10 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     window?.isDocumentEdited = edited
     App.shared.model.revision += 1
   }
+  let vision: VisionOCR
+  var recognitionArea: RecognitionArea?
+  var recognitionHost: NSHostingView<RecognitionResult>?
+  var recognitionTask: Task<Void, Never>?
   let markupColors: MarkupColors
   lazy var markupPalette = MarkupPalette(self)
   var entry: Entry { store.entry(url) ?? openingEntry }
@@ -44,7 +48,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   var restoring = true, readingWork: DispatchWorkItem?
   var refreshTimer: Timer?
   var positionKeyCache: (PDFPage, String)?
-  init(url: URL, store: Store = .shared, in existing: WorkspaceWindow? = nil, document: PDFDocument? = nil, sessionTab: ReadingSession.Tab? = nil, prepared: [PDFPage]? = nil, markupColors: MarkupColors = MarkupColors()) throws {
+  init(url: URL, store: Store = .shared, in existing: WorkspaceWindow? = nil, document: PDFDocument? = nil, sessionTab: ReadingSession.Tab? = nil, prepared: [PDFPage]? = nil, markupColors: MarkupColors = MarkupColors(), vision: VisionOCR? = nil) throws {
+    self.vision = vision ?? .shared
     self.markupColors = markupColors
     self.store = store
     self.url = url.standardizedFileURL
@@ -120,6 +125,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
         self, selector: #selector(viewChanged), name: NSView.boundsDidChangeNotification,
         object: clip)
     }
+    NotificationCenter.default.addObserver(self, selector: #selector(visionAvailabilityChanged),
+      name: VisionOCR.availabilityChanged, object: self.vision)
     _ = markupPalette
     sidebar.reload()
     pageChanged()
@@ -505,6 +512,8 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   func windowWillClose(_ notification: Notification) {
     previewTask?.cancel()
     sidebar.cancelThumbnails()
+    endRecognitionArea()
+    closeRecognitionResult()
     markupPalette.stop()
     remember()
     readingWork?.cancel()
