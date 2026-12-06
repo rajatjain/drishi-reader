@@ -57,6 +57,7 @@ private final class MarkHoverView: NSView {
   private var choosingColorFor: PDFAnnotationSubtype?
   private let pointer = AnnotationPointer()
   private(set) var target: PDFAnnotation?
+  private(set) var swatchPopover: NSPopover?
   private(set) var customPopover: NSPopover?
   var isShown: Bool { surface != nil }
   private var canvas: Canvas { reader.canvas }
@@ -93,7 +94,7 @@ private final class MarkHoverView: NSView {
 
   func dismiss() {
     pending?.cancel()
-    closeCustom()
+    closeSwatches()
     surface?.removeFromSuperview()
     surface = nil
     presentedClipBounds = nil
@@ -104,7 +105,7 @@ private final class MarkHoverView: NSView {
     hover.removeFromSuperview()
   }
   @objc private func windowResigned() {
-    if customPopover?.isShown != true { dismiss() }
+    if customPopover?.isShown != true && swatchPopover?.isShown != true { dismiss() }
   }
   @objc private func viewportChanged(_ notification: Notification) {
     guard surface != nil else { return }
@@ -250,18 +251,7 @@ private final class MarkHoverView: NSView {
     guard rect.intersects(area) else { dismiss(); return }
     surface?.removeFromSuperview()
     let toolbar: ReaderToolbarSurface
-    if let target {
-      let tools = NSStackView()
-      tools.spacing = 3
-      for (name, type, _) in markTools {
-        let selected = target.type.map { "/" + $0 } == type.rawValue
-        tools.addArrangedSubview(MarkupButton(name, image: markImage(type, ink: target.color), selected: selected) { [weak self] _ in
-          self?.applyTool(type)
-        })
-      }
-      toolbar = AnnotationToolbarSurface(content: editor(tools: tools, color: target.color), inset: 5)
-      toolbar.setAccessibilityLabel("Edit annotation")
-    } else if let type = choosingColorFor, let name = markTools.first(where: { $0.type == type })?.name {
+    if target == nil, let type = choosingColorFor, let name = markTools.first(where: { $0.type == type })?.name {
       let back = MarkupButton(name, image: toolSymbol("chevron.left"),
                               width: nil, height: 30, showsTitle: true) { [weak self] _ in
         self?.choosingColorFor = nil
@@ -280,8 +270,8 @@ private final class MarkHoverView: NSView {
       toolbar = AnnotationToolbarSurface(content: stack, inset: 4)
       toolbar.setAccessibilityLabel(name + " color")
     } else {
-      toolbar = AnnotationToolbarSurface(content: selectionTools(availableWidth: area.width - 8), inset: 4)
-      toolbar.setAccessibilityLabel("Annotate selection")
+      toolbar = AnnotationToolbarSurface(content: markupTools(availableWidth: area.width - 8), inset: 4)
+      toolbar.setAccessibilityLabel(target == nil ? "Annotate selection" : "Edit annotation")
     }
     let size = toolbar.intrinsicContentSize
     let x = min(max(area.minX, rect.midX - size.width / 2), area.maxX - size.width)
@@ -303,7 +293,7 @@ private final class MarkHoverView: NSView {
     NSImage(systemSymbolName: name, accessibilityDescription: nil)?
       .withSymbolConfiguration(.init(pointSize: 13, weight: .regular).applying(.init(paletteColors: [.labelColor])))
   }
-  private func selectionTools(availableWidth: CGFloat) -> NSStackView {
+  private func markupTools(availableWidth: CGFloat) -> NSStackView {
     let rows = NSStackView()
     rows.orientation = .vertical
     rows.spacing = 1
@@ -328,21 +318,28 @@ private final class MarkHoverView: NSView {
     }
     for (name, type, symbol) in markTools {
       let icon = toolSymbol(symbol)
-      let action = MarkupButton(name, image: icon, width: nil, height: 30, showsTitle: true) { [weak self] _ in
+      let activeMark = target.flatMap { $0.type == String(type.rawValue.dropFirst()) ? $0 : nil }
+      let action = MarkupButton(name, image: icon, selected: activeMark != nil, width: nil, height: 30, showsTitle: true) { [weak self] _ in
         self?.applyTool(type)
       }
-      let ink = reader.markupColors.color(for: type)
+      let ink = activeMark?.color ?? reader.markupColors.color(for: type)
       let dot = MarkupButton(name + " color", image: swatchImage(preset: ink, current: ink, selected: false, diameter: 10),
-                             width: 22, height: 30) { [weak self] _ in
-        self?.choosingColorFor = type
-        self?.showSelection()
+                             width: 22, height: 30) { [weak self] button in
+        guard let self else { return }
+        if target != nil { showSwatches(for: type, ink: ink, at: button) }
+        else {
+          choosingColorFor = type
+          showSelection()
+        }
       }
       dot.setAccessibilityValue(markupSwatches.first(where: { matches(ink, $0.1) })?.0 ?? ink.accessibilityName)
       let group = NSStackView(views: [action, dot])
       group.spacing = 0
       append(group)
     }
-    if reader.vision.enabled {
+    if target != nil {
+      append(editorActions())
+    } else if reader.vision.enabled {
       append(MarkupButton("Recognize text", image: toolSymbol("text.viewfinder"), width: nil, height: 30, showsTitle: true) { [weak self] _ in
         guard let self, let selection = heldSelection else { return }
         let lines = selection.selectionsByLine()
@@ -354,12 +351,9 @@ private final class MarkHoverView: NSView {
     }
     return rows
   }
-  private func editor(tools: NSStackView, color: NSColor) -> NSStackView {
-    let divider = NSBox()
-    divider.boxType = .separator
-    divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
-    divider.heightAnchor.constraint(equalToConstant: 20).isActive = true
-    tools.addArrangedSubview(divider)
+  private func editorActions() -> NSStackView {
+    let tools = NSStackView()
+    tools.spacing = 3
     func action(_ name: String, symbol: String, perform: @escaping () -> Void) {
       let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 16, weight: .regular).applying(.init(paletteColors: [.labelColor])))
@@ -376,10 +370,30 @@ private final class MarkHoverView: NSView {
       guard let self, let mark = target else { return }
       reader.editMarkup(mark, subtype: nil, color: nil)
     }
-    let stack = NSStackView(views: [tools, swatches(color: color)])
-    stack.orientation = .vertical
-    stack.spacing = 3
-    return stack
+    return tools
+  }
+  private func showSwatches(for type: PDFAnnotationSubtype, ink: NSColor, at button: NSButton) {
+    let toggling = swatchPopover?.isShown == true && choosingColorFor == type
+    closeSwatches()
+    guard !toggling else { return }
+    choosingColorFor = type
+    let popover = NSPopover()
+    let controller = NSViewController()
+    let colors = swatches(color: ink)
+    colors.edgeInsets = NSEdgeInsets(top: 4, left: 4, bottom: 4, right: 4)
+    controller.view = colors
+    popover.contentViewController = controller
+    popover.contentSize = colors.fittingSize
+    popover.behavior = .semitransient
+    swatchPopover = popover
+    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+  }
+  private func closeSwatches() {
+    closeCustom()
+    let popover = swatchPopover
+    swatchPopover = nil
+    popover?.close()
+    choosingColorFor = nil
   }
   private func swatches(color: NSColor) -> NSStackView {
     let colors = NSStackView()
@@ -418,14 +432,16 @@ private final class MarkHoverView: NSView {
       return
     }
     guard let target, let name = target.type else { return }
-    let type = PDFAnnotationSubtype(rawValue: "/" + name)
+    let type = choosingColorFor ?? PDFAnnotationSubtype(rawValue: "/" + name)
     if reader.editMarkup(target, subtype: type, color: color) {
       reader.markupColors.remember(color, for: type)
     }
   }
   private func showCustom(at button: NSButton) {
-    let color = target?.color ?? choosingColorFor.map { reader.markupColors.color(for: $0) }
-    guard let color, button.window === reader.window else { return }
+    guard let type = choosingColorFor, button.window != nil else { return }
+    let color = target.flatMap { mark in
+      mark.type.map { "/" + $0 } == type.rawValue ? mark.color : nil
+    } ?? reader.markupColors.color(for: type)
     closeCustom()
     let popover = NSPopover()
     let picker = CustomMarkupColorPicker(color: color,
@@ -440,7 +456,7 @@ private final class MarkHoverView: NSView {
     popover.contentSize = host.view.fittingSize
     popover.behavior = .transient
     customPopover = popover
-    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+    popover.show(relativeTo: button.bounds, of: button, preferredEdge: target == nil ? .maxY : .maxX)
   }
 
   private func closeCustom() {

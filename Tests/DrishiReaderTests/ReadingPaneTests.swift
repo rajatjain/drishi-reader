@@ -447,8 +447,9 @@ import Testing
   #expect(pane.bounds.contains(editor.frame))
   window.contentView?.layoutSubtreeIfNeeded()
   let editButtons = buttons(in: editor)
-  #expect(editButtons.count == 12)
-  let underline = try #require(editButtons.first { $0.toolTip == "Underline" })
+  #expect(editButtons.count == 8)
+  #expect(editButtons.compactMap { $0.title.isEmpty ? nil : $0.title } == ["Highlight", "Underline", "Strikethrough"])
+  let underline = try #require(editButtons.first { $0.title == "Underline" })
   #expect(underline.accessibilityValue() as? String == "Selected")
   func trackingEvent(_ type: NSEvent.EventType) throws -> NSEvent {
     try #require(NSEvent.enterExitEvent(with: type, location: onText, modifierFlags: [],
@@ -461,7 +462,9 @@ import Testing
   #expect(!underline.hovered)
   underline.performClick(nil)
   #expect(palette.target === mark)
-  let swatch = try #require(editButtons.first { $0.toolTip == "Custom color" })
+  try control("Underline color").performClick(nil)
+  let presets = try #require(palette.swatchPopover?.contentViewController?.view)
+  let swatch = try #require(buttons(in: presets).first { $0.toolTip == "Custom color" })
   for apply in [false, true] {
     swatch.performClick(nil)
     let popover = try #require(palette.customPopover)
@@ -469,7 +472,7 @@ import Testing
     #expect(popover.positioningRect == swatch.bounds)
     let host = try #require(popover.contentViewController as? NSHostingController<CustomMarkupColorPicker>)
     let bubble = try #require(host.view.window).frame
-    let dot = window.convertToScreen(swatch.convert(swatch.bounds, to: nil))
+    let dot = try #require(swatch.window).convertToScreen(swatch.convert(swatch.bounds, to: nil))
     #expect(bubble.intersects(dot.insetBy(dx: -20, dy: -20)))
     #expect(palette.target === mark)
     if apply {

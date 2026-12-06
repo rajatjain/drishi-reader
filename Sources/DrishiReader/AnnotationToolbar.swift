@@ -17,32 +17,6 @@ final class AnnotationPointer: NSView {
   }
 }
 
-func markImage(_ type: PDFAnnotationSubtype, ink: NSColor) -> NSImage {
-  let image = NSImage(size: NSSize(width: 30, height: 30), flipped: false) { bounds in
-    let highlight = type == .highlight
-    if highlight {
-      ink.setFill()
-      NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: 4, yRadius: 4).fill()
-    }
-    let letter: NSString = highlight ? "H" : (type == .underline ? "U" : "S")
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.systemFont(ofSize: 22, weight: .medium),
-      .foregroundColor: highlight ? contrastingInk(ink) : NSColor.labelColor,
-    ]
-    let size = letter.size(withAttributes: attributes)
-    letter.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2),
-                withAttributes: attributes)
-    if !highlight {
-      ink.setFill()
-      NSBezierPath(roundedRect: CGRect(x: 3, y: type == .underline ? 1 : 14, width: 24, height: 2.5),
-                   xRadius: 2, yRadius: 2).fill()
-    }
-    return true
-  }
-  image.cacheMode = .never
-  return image
-}
-
 private func contrastingInk(_ color: NSColor) -> NSColor {
   guard let c = color.usingColorSpace(.sRGB) else { return .labelColor }
   func linear(_ value: CGFloat) -> CGFloat {
