@@ -16,7 +16,8 @@ struct EPUBPosition: Codable {
 
 // The bundled epub.js shell is shared with Drishi Feed. Only local bytes and reading
 // preferences cross the bridge. A CFI belongs to the exact edition that produced it.
-@MainActor final class EPUBReader: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMessageHandler {
+@MainActor final class EPUBReader: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMessageHandler,
+                                                   WKScriptMessageHandlerWithReply {
   let url: URL
   let store: Store
   weak var webView: WKWebView?
@@ -81,6 +82,7 @@ struct EPUBPosition: Codable {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    (webView as? EPUBWebView)?.discardPageTurn()
     error = "The EPUB reader closed unexpectedly. Reopen this tab to try again."
   }
 
@@ -98,7 +100,7 @@ struct EPUBPosition: Codable {
          let height = data["height"] as? CGFloat, view.bounds.size != NSSize(width: width, height: height) {
         view.scheduleResize()
       }
-      call("theme", settings)
+      call("setTheme", settings)
       call("setFitPage", paginated)
     case "position":
       guard let revision, let cfi = data["cfi"] as? String, let chapter = data["chapter"] as? Int,
@@ -132,6 +134,28 @@ struct EPUBPosition: Codable {
     }
   }
 
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                             replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+    guard message.frameInfo.isMainFrame, let view = webView as? EPUBWebView, message.webView === view,
+          let data = message.body as? [String: Any] else {
+      replyHandler(false, nil)
+      return
+    }
+    switch data["phase"] as? String {
+    case "begin":
+      let left = data["left"] as? Bool ?? true
+      Task { replyHandler(await view.preparePageTurn(left: left), nil) }
+    case "finish":
+      let changed = data["changed"] as? Bool ?? false
+      Task {
+        await view.finishPageTurn(changed: changed)
+        replyHandler(true, nil)
+      }
+    default:
+      replyHandler(false, nil)
+    }
+  }
+
   func flushPosition() {
     pendingSave?.cancel()
     pendingSave = nil
@@ -146,7 +170,9 @@ struct EPUBPosition: Codable {
     opening?.cancel()
     flushPosition()
     webView?.configuration.userContentController.removeScriptMessageHandler(forName: "reader")
+    webView?.configuration.userContentController.removeScriptMessageHandler(forName: "pageTurn", contentWorld: .page)
     webView?.navigationDelegate = nil
+    (webView as? EPUBWebView)?.discardPageTurn()
     (webView as? EPUBWebView)?.cancelResize()
     webView?.stopLoading()
     webView = nil
@@ -175,11 +201,74 @@ private final class EPUBWebView: WKWebView {
   weak var reader: EPUBReader?
   private var requestedSize: NSSize?
   private var resizeTask: Task<Void, Never>?
+  private var pageTurnView: EPUBPageTurnView?
+
+  func preparePageTurn(left: Bool) async -> Bool {
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+          window?.occlusionState.contains(.visible) == true, !isHiddenOrHasHiddenAncestor,
+          resizeTask == nil, pageTurnView == nil, !bounds.isEmpty,
+          let surface = superview as? EPUBPageSurface, let reader, reader.paginated else { return false }
+
+    let pageFrame = surface.bounds
+    let contentFrame = frame
+    let configuration = WKSnapshotConfiguration()
+    configuration.afterScreenUpdates = false
+    let image: NSImage? = await withCheckedContinuation { continuation in
+      var completed = false
+      func finish(_ image: NSImage?) {
+        guard !completed else { return }
+        completed = true
+        continuation.resume(returning: image)
+      }
+      let deadline = Task {
+        do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+        finish(nil)
+      }
+      takeSnapshot(with: configuration) { image, _ in
+        deadline.cancel()
+        finish(image)
+      }
+    }
+    guard let image, reader.webView === self, reader.paginated,
+          window?.occlusionState.contains(.visible) == true, !isHiddenOrHasHiddenAncestor,
+          resizeTask == nil, superview === surface,
+          surface.bounds == pageFrame, frame == contentFrame else { return false }
+
+    let paper = color(reader.settings["background"] as? String ?? "#fffefa")
+    let overlay = EPUBPageTurnView(frame: pageFrame, image: image, contentFrame: contentFrame,
+                                   paper: paper, left: left)
+    pageTurnView = overlay
+    surface.addSubview(overlay, positioned: .above, relativeTo: self)
+    return true
+  }
+
+  func finishPageTurn(changed: Bool) async {
+    guard let overlay = pageTurnView else { return }
+    defer { discardPageTurn() }
+    guard changed, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+
+    let started = ProcessInfo.processInfo.systemUptime
+    let duration = 0.32
+    while pageTurnView === overlay, window?.occlusionState.contains(.visible) == true, !isHiddenOrHasHiddenAncestor {
+      let fraction = (ProcessInfo.processInfo.systemUptime - started) / duration
+      guard fraction < 1 else { return }
+      overlay.progress = CGFloat(fraction * fraction * (3 - 2 * fraction))
+      do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+    }
+  }
+
+  func discardPageTurn() {
+    pageTurnView?.removeFromSuperview()
+    pageTurnView = nil
+  }
 
   override func setFrameSize(_ newSize: NSSize) {
     let previous = bounds.size
     super.setFrameSize(newSize)
-    if previous != bounds.size { scheduleResize() }
+    if previous != bounds.size {
+      discardPageTurn()
+      scheduleResize()
+    }
   }
 
   func cancelResize() {
@@ -227,22 +316,56 @@ private final class EPUBWebView: WKWebView {
   }
 }
 
+// The snapshot covers the entire sheet, including the margins around WebKit.
+private final class EPUBPageSurface: NSView {
+  let webView: EPUBWebView
+  var insets: NSEdgeInsets = .init() { didSet { needsLayout = true } }
+  override var isFlipped: Bool { true }
+
+  init(webView: EPUBWebView) {
+    self.webView = webView
+    super.init(frame: .zero)
+    addSubview(webView)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func layout() {
+    super.layout()
+    let contentFrame = NSRect(x: insets.left, y: insets.top,
+                              width: max(0, bounds.width - insets.left - insets.right),
+                              height: max(0, bounds.height - insets.top - insets.bottom))
+    if webView.frame != contentFrame {
+      webView.discardPageTurn()
+      webView.frame = contentFrame
+    }
+  }
+}
+
 struct EPUBCanvas: NSViewRepresentable {
   let reader: EPUBReader
-  func makeNSView(context: Context) -> WKWebView {
+  let insets: NSEdgeInsets
+
+  func makeNSView(context: Context) -> NSView {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.userContentController.add(reader, name: "reader")
+    config.userContentController.addScriptMessageHandler(reader, contentWorld: .page, name: "pageTurn")
     let view = EPUBWebView(frame: .zero, configuration: config)
     view.reader = reader
     reader.webView = view
     view.navigationDelegate = reader
+    let surface = EPUBPageSurface(webView: view)
+    surface.insets = insets
     if let shell = EPUBReader.shell {
       view.loadFileURL(shell, allowingReadAccessTo: shell.deletingLastPathComponent())
     } else {
       DispatchQueue.main.async { reader.error = "The bundled EPUB reader is missing." }
     }
-    return view
+    return surface
   }
-  func updateNSView(_ view: WKWebView, context: Context) {}
+
+  func updateNSView(_ view: NSView, context: Context) {
+    (view as? EPUBPageSurface)?.insets = insets
+  }
 }

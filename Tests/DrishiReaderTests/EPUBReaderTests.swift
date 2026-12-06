@@ -308,15 +308,40 @@ extension EPUBReaderTests {
     #expect(position.percentageLabel == "\(numbers[2])%")
   }
   try await verifyBookProgress(reader, in: view)
+  func pageTurnOverlay() -> EPUBPageTurnView? {
+    view.superview?.subviews.compactMap { $0 as? EPUBPageTurnView }.first
+  }
+  func waitForTurn(from previous: String?) async throws {
+    for _ in 0..<100 {
+      if let error = reader.error { throw Failure(error) }
+      if let cfi = reader.position?.cfi, cfi != previous, pageTurnOverlay() == nil { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw Failure("Timed out waiting for the EPUB page to turn.")
+  }
   let originalPage = try await displayedPage()
   let original = try await screen()
+  let originalPosition = reader.position?.cfi
+  let sheet = try #require(view.superview)
+  #expect(view.frame.minY > sheet.bounds.minY && view.frame.maxY < sheet.bounds.maxY)
+  let pageLabel = reader.pageLabel
   try pressChevron("Next screen")
-  try await Task.sleep(for: .milliseconds(500))
+  if window.occlusionState.contains(.visible) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+    for _ in 0..<35 where pageTurnOverlay() == nil && reader.position?.cfi == originalPosition {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let overlay = try #require(pageTurnOverlay())
+    #expect(overlay.frame == sheet.bounds)
+    #expect(reader.pageLabel == pageLabel)
+  }
+  try await waitForTurn(from: originalPosition)
+  if let pageLabel { #expect(reader.pageLabel != pageLabel) }
   try await verifyBookProgress(reader, in: view)
   let next = try await screen()
   #expect(next != original)
+  let nextPosition = reader.position?.cfi
   try pressChevron("Previous screen")
-  try await Task.sleep(for: .milliseconds(500))
+  try await waitForTurn(from: nextPosition)
   #expect(try await screen() == original)
   window.makeFirstResponder(view)
   func press(_ key: NSEvent.SpecialKey, _ code: UInt16) async throws {
@@ -324,8 +349,12 @@ extension EPUBReaderTests {
     let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
       windowNumber: window.windowNumber, context: nil, characters: character, charactersIgnoringModifiers: character,
       isARepeat: false, keyCode: code))
+    let responder = window.firstResponder as? NSView
+    let turnsPage = reader.paginated && (responder === view || responder?.isDescendant(of: view) == true)
+    let previous = reader.position?.cfi
     window.sendEvent(event)
-    try await Task.sleep(for: .milliseconds(350))
+    if turnsPage { try await waitForTurn(from: previous) }
+    else { try await Task.sleep(for: .milliseconds(350)) }
   }
   let pairs: [(NSEvent.SpecialKey, UInt16, NSEvent.SpecialKey, UInt16)] = [
     (.rightArrow, 124, .leftArrow, 123), (.downArrow, 125, .upArrow, 126), (.pageDown, 121, .pageUp, 116)

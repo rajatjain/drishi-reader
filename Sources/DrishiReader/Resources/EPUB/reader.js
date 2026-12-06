@@ -1,7 +1,7 @@
 // Adapted from Drishi Feed’s EPUB shell. Publisher content stays in sandboxed frames.
 const send = (type, data = {}) => window.webkit.messageHandlers.reader.postMessage({ type, ...data });
 let book, rendition, toc, hits = [], hitIndex = -1, searchGeneration = 0;
-let openingPublication = true;
+let openingPublication = true, turningPage = false;
 let appearance, locationsPending = true, fixedLayout = false;
 function styleChapter(contents) {
     if (fixedLayout || !appearance) return;
@@ -124,7 +124,7 @@ function createRendition(fitPage) {
     });
     rendition.on("displayError", () => send("error", {message:"This chapter could not be opened."}));
     rendition.on("relocated", loc => {
-        if (openingPublication || pendingResizeAnchor) return;
+        if (openingPublication || pendingResizeAnchor || turningPage) return;
         const anchor = visibleTextPosition();
         const {index, displayed} = loc.start;
         const cfi = anchor?.cfi ?? loc.start.cfi;
@@ -291,6 +291,9 @@ function inReadingOrder(action) {
     layoutWork = result.catch(() => {});
     return result;
 }
+function setTheme(settings) {
+    return inReadingOrder(() => theme(settings));
+}
 function setFitPage(enabled) {
     return inReadingOrder(() => changeFlow(enabled));
 }
@@ -330,11 +333,14 @@ function pageWheel(event) {
     }
 }
 document.addEventListener("wheel", pageWheel, { passive:false });
+// A turn uses the same queue for keyboard, chevrons and trackpad. Skip the
+// intermediate curls when repeated input has already queued another turn.
+let queuedTurns = 0;
 function turn(delta) {
+    queuedTurns++;
     return inReadingOrder(async () => {
-        if (rendition.settings.flow === "paginated") {
-            return delta > 0 ? rendition.next() : rendition.prev();
-        }
+        queuedTurns--;
+        if (rendition.settings.flow === "paginated") return turnPage(delta, queuedTurns === 0);
         const manager = rendition.manager;
         const container = manager.container;
         const height = container.clientHeight;
@@ -351,6 +357,43 @@ function turn(delta) {
         container.scrollTop += delta * step;
         rendition.reportLocation();
     });
+}
+async function turnPage(delta, animate) {
+    const forward = delta > 0;
+    const before = await rendition.currentLocation();
+    if (forward ? before?.atEnd : before?.atStart) return;
+
+    const bridge = window.webkit.messageHandlers.pageTurn;
+    const left = forward !== (book.package.metadata.direction === "rtl");
+    const covered = bridge && animate
+        ? await bridge.postMessage({phase:"begin", left}).catch(() => false)
+        : false;
+    turningPage = covered;
+    let changed = false;
+    try {
+        await (forward ? rendition.next() : rendition.prev());
+        if (covered) {
+            const after = await rendition.currentLocation();
+            changed = !!after?.start && (after.start.cfi !== before?.start?.cfi ||
+                after.start.displayed.page !== before?.start?.displayed.page);
+            // Give the incoming live page time to paint behind the snapshot.
+            if (changed) await new Promise(resolve => {
+                const timeout = setTimeout(resolve, 90);
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    clearTimeout(timeout);
+                    resolve();
+                }));
+            });
+        }
+    } finally {
+        if (covered) {
+            try { await bridge.postMessage({phase:"finish", changed}); }
+            finally {
+                turningPage = false;
+                rendition.reportLocation();
+            }
+        }
+    }
 }
 function goChapter(i) { return inReadingOrder(() => rendition.display(toc[i].href)); }
 async function findText(query) {
@@ -370,7 +413,10 @@ async function findText(query) {
     else send("matches", {count:0, index:0});
 }
 let markedMatch;
-async function stepMatch(delta) {
+function stepMatch(delta) {
+    return inReadingOrder(() => displayMatch(delta));
+}
+async function displayMatch(delta) {
     if (!hits.length) return;
     hitIndex = (hitIndex + delta + hits.length) % hits.length;
     await rendition.display(hits[hitIndex]);

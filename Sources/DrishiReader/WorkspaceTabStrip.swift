@@ -74,26 +74,35 @@ private struct WorkspaceTabRow: View {
     let library = window.libraryPage != nil
     let selected = window === strip.workspace
     let label = window.tab.title ?? window.title
-    return HStack(spacing: 3) {
-      Button { window.makeKeyAndOrderFront(nil) } label: {
-        HStack(spacing: 6) {
+    return Button { window.makeKeyAndOrderFront(nil) } label: {
+      Text(label).fontWeight(selected ? .medium : .regular)
+        .foregroundStyle(selected ? Color.primary : inactiveTitle)
+        .lineLimit(1).truncationMode(.middle)
+        .padding(.horizontal, 34)
+        .frame(minWidth: 144, maxWidth: 210)
+        .frame(height: 24)
+        .overlay(alignment: .leading) {
           Image(systemName: library ? "house" : epub ? "book" : "doc.text")
             .foregroundStyle(library ? Color.blue : epub ? Color.green : Color.red)
             .saturation(selected ? 1 : 0.30)
             .opacity(selected ? 1 : 0.82)
-          Text(label).fontWeight(selected ? .medium : .regular)
-            .foregroundStyle(selected ? Color.primary : inactiveTitle)
-            .lineLimit(1).truncationMode(.middle)
-          if window.isDocumentEdited { Circle().fill(.blue).frame(width: 6, height: 6) }
-        }.padding(.leading, 8).frame(height: 24).contentShape(Rectangle())
-      }.accessibilityLabel(label + (window.isDocumentEdited ? ", unsaved changes" : ""))
-      Button { window.performClose(nil) } label: {
-        Image(systemName: "xmark").font(.system(size: 9)).frame(width: 16, height: 24)
-      }.opacity(hovered == ObjectIdentifier(window) ? 1 : 0).accessibilityLabel("Close " + label)
-    }.padding(.trailing, 3).frame(maxWidth: 210)
+            .frame(width: 26)
+        }.overlay(alignment: .trailing) {
+          if window.isDocumentEdited {
+            Circle().fill(.blue).frame(width: 6, height: 6).padding(.trailing, 26)
+          }
+        }.contentShape(Rectangle())
+    }.accessibilityLabel(label + (window.isDocumentEdited ? ", unsaved changes" : ""))
+      .help(label)
+      .overlay(alignment: .trailing) {
+        Button { window.performClose(nil) } label: {
+          Image(systemName: "xmark").font(.system(size: 9))
+            .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .frame(width: 24, height: 24).contentShape(Rectangle())
+        }.help("Close " + label).accessibilityLabel("Close " + label)
+      }
       .background(background(selected), in: RoundedRectangle(cornerRadius: 6))
-      .onHover { inside in hovered = inside ? ObjectIdentifier(window) : nil }
-      .help(label).id(ObjectIdentifier(window))
+      .id(ObjectIdentifier(window))
   }
 
   private var inactiveTitle: Color {

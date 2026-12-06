@@ -51,9 +51,28 @@ struct EPUBReadingView: View {
         }
         ZStack {
           GeometryReader { pane in
-            EPUBCanvas(reader: reader)
-              .padding(.horizontal, reader.fixedLayout ? 0 : marginInset(for: pane.size.width))
-          }.background(Color(nsColor: color(pageColor)))
+            let textInset = reader.fixedLayout ? 0 : marginInset(for: pane.size.width)
+            let gutter = paginated ? min(48, pane.size.width * 0.045, reader.fixedLayout ? 16 : textInset) : 0
+            let paperInset = paginated && !reader.fixedLayout ? min(36, pane.size.height * 0.05) : 0
+            let paper = Color(nsColor: color(pageColor))
+            let edge = RoundedRectangle(cornerRadius: paginated ? 3 : 0)
+            EPUBCanvas(reader: reader, insets: NSEdgeInsets(top: paperInset, left: max(0, textInset - gutter),
+                                                           bottom: paperInset, right: max(0, textInset - gutter)))
+              .background(paper, in: edge)
+              .clipShape(edge)
+              .overlay {
+                if paginated {
+                  edge.strokeBorder(Color(nsColor: color(pageColor).blended(withFraction: 0.16,
+                    of: scheme == .dark ? .white : .black) ?? color(pageColor)))
+                    .allowsHitTesting(false)
+                }
+              }
+              .shadow(color: .black.opacity(paginated ? 0.09 : 0), radius: 3, y: 1)
+              .padding(.horizontal, gutter)
+              .padding(.top, paginated ? 14 : 0)
+              .padding(.bottom, paginated ? 54 : 0)
+          }.background(Color(nsColor: color(pageColor).blended(withFraction: paginated ? 0.06 : 0,
+            of: .black) ?? color(pageColor)))
           if let error = reader.error {
             ContentUnavailableView("Couldn’t read EPUB", systemImage: "book.closed",
                                    description: Text(error)).background(.background)
@@ -68,8 +87,8 @@ struct EPUBReadingView: View {
             EPUBPageButton(reader: reader, forward: true).frame(width: ReaderToolbarSurface.buttonWidth, height: ReaderToolbarSurface.buttonHeight)
           }.buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 6)
             .background(ReaderControlBackground(material: material))
-            .opacity(controlsVisible ? 1 : 0)
-            .accessibilityHidden(!controlsVisible)
+            .opacity(controlsVisible || paginated ? 1 : 0)
+            .accessibilityHidden(!controlsVisible && !paginated)
             .padding(12).contentShape(Rectangle())
             .onHover { inside in
               hovering = inside
@@ -89,7 +108,7 @@ struct EPUBReadingView: View {
       reader.settings = ["font": font, "size": size, "alignment": alignment,
                          "text": scheme == .dark ? "#edf1e9" : "#252924",
                          "background": pageColor]
-      reader.call("theme", reader.settings)
+      reader.call("setTheme", reader.settings)
     }
     .onChange(of: alwaysShow) {
       controlsVisible = true
