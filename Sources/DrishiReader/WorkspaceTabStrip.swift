@@ -123,7 +123,19 @@ struct WorkspaceTabActions: View {
     HStack(spacing: 5) {
       Divider().frame(height: 18)
       if let reader = strip.workspace?.delegate as? Reader {
-        control("camera", label: "Save current page as PNG…") { reader.saveCurrentPagePNG() }
+        HStack(spacing: 0) {
+          control("camera", label: "Copy page as image") { reader.capturePage() }
+          Menu {
+            Button("Copy Page as Image", systemImage: "doc.on.doc") { reader.capturePage() }
+            Button("Save Page as PNG…", systemImage: "square.and.arrow.down") { reader.capturePage(save: true) }
+            Divider()
+            Button("Select Area…", systemImage: "rectangle.dashed") { reader.startArea(capture: true) }
+          } label: {
+            Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
+              .frame(width: 18, height: 28).contentShape(Rectangle())
+          }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Screenshot options").accessibilityLabel("Screenshot options")
+        }.foregroundStyle(reader.activeArea?.isCapture == true ? Color.accentColor : Color.primary)
         if reader.vision.enabled {
           control("viewfinder", label: "Recognize area") { reader.toggleRecognitionArea() }
             .foregroundStyle(reader.recognitionArea == nil ? Color.primary : Color.accentColor)

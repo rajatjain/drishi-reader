@@ -36,7 +36,14 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     App.shared.model.revision += 1
   }
   let vision: VisionOCR
-  var recognitionArea: RecognitionArea?
+  var activeArea: PageArea?
+  var recognitionArea: PageArea? { activeArea?.isCapture == false ? activeArea : nil }
+  var copyPNG: (Data) -> Bool = { data in
+    let board = NSPasteboard.general
+    board.clearContents()
+    return board.setData(data, forType: .png)
+  }
+  weak var captureNotice: NSView?
   var recognitionHost: NSHostingView<RecognitionResult>?
   var recognitionTask: Task<Void, Never>?
   let markupColors: MarkupColors
@@ -290,25 +297,13 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     readingWork = work
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
   }
-  func saveCurrentPagePNG() {
-    guard let window, let page = canvas.currentPage else { return }
-    let box = canvas.displayBox
-    let panel = NSSavePanel()
-    panel.allowedContentTypes = [.png]
-    panel.nameFieldStringValue = "\(url.deletingPathExtension().lastPathComponent) - Page \(pdf.index(for: page) + 1).png"
-    panel.beginSheetModal(for: window) { response in
-      guard response == .OK, let destination = panel.url else { return }
-      do {
-        try Self.pagePNG(page, box: box).write(to: destination, options: .atomic)
-      } catch { alert(error) }
-    }
-  }
-
-  static func pagePNG(_ page: PDFPage, box: PDFDisplayBox) throws -> Data {
+  static func pagePNG(_ page: PDFPage, box: PDFDisplayBox, region: CGRect? = nil) throws -> Data {
     let bounds = page.bounds(for: box)
-    let rotated = page.rotation % 180 != 0
-    let width = rotated ? bounds.height : bounds.width
-    let height = rotated ? bounds.width : bounds.height
+    // Map a page-space selection into the rotated, box-relative drawing surface.
+    let transform = page.transform(for: box)
+    let full = bounds.applying(transform)
+    let crop = (region ?? bounds).intersection(bounds).applying(transform)
+    let width = crop.width, height = crop.height
     guard width.isFinite, height.isFinite, width > 0, height > 0 else {
       throw Failure("This page has invalid dimensions.")
     }
@@ -324,6 +319,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     context.setFillColor(gray: 1, alpha: 1)
     context.fill(CGRect(x: 0, y: 0, width: pixelsWide, height: pixelsHigh))
     context.scaleBy(x: scale, y: scale)
+    context.translateBy(x: full.minX - crop.minX, y: full.minY - crop.minY)
     page.draw(with: box, to: context)
     let data = NSMutableData()
     guard let image = context.makeImage(),
@@ -347,6 +343,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     sidebar.headerSurface?.applyAppearance()
     sidebar.footerSurface?.applyAppearance()
     markupPalette.surface?.applyAppearance()
+    activeArea?.palette?.applyAppearance()
     (window?.toolbar as? WorkspaceToolbar)?.applyStyle()
     let dark = window?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     sidebar.backgroundColor = .clear
@@ -512,7 +509,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   func windowWillClose(_ notification: Notification) {
     previewTask?.cancel()
     sidebar.cancelThumbnails()
-    endRecognitionArea()
+    endArea()
     closeRecognitionResult()
     markupPalette.stop()
     remember()

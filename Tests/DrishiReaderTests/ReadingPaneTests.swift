@@ -633,3 +633,91 @@ import Testing
   try await Task.sleep(for: .seconds(3))
   #expect(pane.controls.isHidden)
 }
+
+@MainActor @Test func cameraCopiesPageAndResizedArea() async throws {
+  _ = NSApplication.shared
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let store = Store(directory: dir)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let url = dir.appendingPathComponent("Capture.pdf")
+  var media = CGRect(x: 0, y: 0, width: 500, height: 700)
+  let ctx = try #require(CGContext(url as CFURL, mediaBox: &media, nil))
+  let mark = CGRect(x: 85, y: 150, width: 80, height: 40)
+  for i in 0...1 {
+    ctx.beginPDFPage(nil)
+    if i == 1 {
+      ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+      ctx.fill(mark)
+      ctx.fill(CGRect(x: 31, y: 51, width: 10, height: 10))
+    }
+    ctx.endPDFPage()
+  }
+  ctx.closePDF()
+
+  let reader = try Reader(url: url, store: store)
+  defer { reader.close() }
+  var clipboard: Data?
+  reader.copyPNG = { clipboard = $0; return true }
+  reader.finishOpening(nil, position: nil)
+  let window = try #require(reader.window)
+  let page = try #require(reader.pdf.page(at: 1))
+  let canvas = reader.canvas
+  page.setBounds(CGRect(x: 30, y: 50, width: 400, height: 600), for: .cropBox)
+  canvas.displayBox = .cropBox
+  canvas.displayMode = .singlePage
+  canvas.go(to: page)
+  reader.setZoom(2)
+  let deadline = ContinuousClock.now + .seconds(2)
+  while canvas.currentPage !== page && ContinuousClock.now < deadline { await Task.yield() }
+  #expect(canvas.currentPage === page)
+  func copied() throws -> NSBitmapImageRep {
+    let data = try #require(clipboard)
+    return try #require(NSBitmapImageRep(data: data))
+  }
+  reader.capturePage()
+  let full = try copied()
+  #expect(full.pixelsWide == 800 && full.pixelsHigh == 1200)
+  #expect((full.colorAt(x: 10, y: 1190)?.greenComponent ?? 1) < 0.1)
+  #expect(reader.captureNotice != nil)
+  #expect(window.attachedSheet == nil)
+
+  for angle in [0, 90, 180, 270] {
+    page.rotation = angle
+    let destination = dir.appendingPathComponent("selection-\(angle).png")
+    try Reader.savePNG(page, box: .cropBox, region: mark, to: destination)
+    let data = try Data(contentsOf: destination)
+    let image = try #require(NSBitmapImageRep(data: data))
+    #expect(image.pixelsWide == (angle % 180 == 0 ? 160 : 80))
+    #expect(image.pixelsHigh == (angle % 180 == 0 ? 80 : 160))
+    #expect((image.colorAt(x: 10, y: 10)?.greenComponent ?? 1) < 0.1)
+  }
+  page.rotation = 0
+  reader.fit()
+  window.contentView?.layoutSubtreeIfNeeded()
+  reader.startArea(capture: true)
+  let area = try #require(reader.activeArea)
+  #expect(reader.recognitionArea == nil)
+  let box = area.convert(canvas.convert(mark, from: page), from: canvas)
+  func drag(_ start: CGPoint, _ end: CGPoint) throws {
+    func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(with: type, location: area.convert(point, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 1, clickCount: 1, pressure: 1))
+    }
+    area.mouseDown(with: try event(.leftMouseDown, start))
+    area.mouseDragged(with: try event(.leftMouseDragged, end))
+    area.mouseUp(with: try event(.leftMouseUp, end))
+  }
+  let mid = CGPoint(x: box.midX, y: box.midY)
+  try drag(box.origin, mid)
+  try drag(mid, CGPoint(x: box.maxX, y: box.maxY))
+  let stack = try #require(area.palette?.content as? NSStackView)
+  let buttons = stack.arrangedSubviews.compactMap { $0 as? NSButton }
+  #expect(buttons.contains { $0.title == "Save as PNG…" })
+  let button = try #require(buttons.first { $0.title == "Copy Image" })
+  button.performClick(nil)
+  #expect(reader.activeArea == nil)
+  let crop = try copied()
+  #expect(abs(crop.pixelsWide - 160) <= 1 && abs(crop.pixelsHigh - 80) <= 1)
+  #expect((crop.colorAt(x: 70, y: 35)?.greenComponent ?? 1) < 0.1)
+}

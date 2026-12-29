@@ -51,49 +51,6 @@ struct RecognitionRegion {
   }
 }
 
-final class RecognitionArea: NSView {
-  weak var reader: Reader?
-  private var page: PDFPage?
-  private var start: CGPoint = .zero
-  private var selection: CGRect = .zero
-  override var acceptsFirstResponder: Bool { true }
-  override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
-  override func keyDown(with event: NSEvent) {
-    if event.keyCode == 53 { reader?.endRecognitionArea() } else { super.keyDown(with: event) }
-  }
-  override func mouseDown(with event: NSEvent) {
-    guard let canvas = reader?.canvas else { return }
-    start = convert(event.locationInWindow, from: nil)
-    page = canvas.page(for: canvas.convert(start, from: self), nearest: false)
-    selection = .zero
-    needsDisplay = true
-  }
-  override func mouseDragged(with event: NSEvent) {
-    guard let page, let canvas = reader?.canvas else { return }
-    let p = convert(event.locationInWindow, from: nil)
-    let pageRect = convert(canvas.convert(page.bounds(for: canvas.displayBox), from: page), from: canvas)
-    selection = CGRect(x: start.x, y: start.y, width: p.x-start.x, height: p.y-start.y)
-      .standardized.intersection(pageRect).intersection(bounds)
-    needsDisplay = true
-  }
-  override func mouseUp(with event: NSEvent) {
-    mouseDragged(with: event)
-    guard let reader else { return }
-    let canvas = reader.canvas
-    let rect = canvas.convert(selection, from: self)
-    reader.endRecognitionArea()
-    guard let page, !selection.isEmpty, rect.width >= 3, rect.height >= 3 else { return }
-    reader.recognize([RecognitionRegion(page: page, lines: [canvas.convert(rect, to: page)])])
-  }
-  override func draw(_ dirtyRect: NSRect) {
-    guard !selection.isEmpty else { return }
-    NSColor.controlAccentColor.setStroke()
-    let border = NSBezierPath(rect: selection.insetBy(dx: 0.5, dy: 0.5))
-    border.setLineDash([5, 3], count: 2, phase: 0)
-    border.stroke()
-  }
-}
-
 struct RecognitionResult: View {
   var status: String
   @ViewState var text: String
@@ -120,36 +77,13 @@ struct RecognitionResult: View {
 
 extension Reader {
   func toggleRecognitionArea() {
-    if recognitionArea != nil { endRecognitionArea(); return }
+    if recognitionArea != nil { endArea(); return }
     guard vision.enabled else { return }
-    closeRecognitionResult()
-    canvas.clearSelection()
-    markupPalette.dismiss()
-    let overlay = RecognitionArea()
-    overlay.reader = self
-    overlay.translatesAutoresizingMaskIntoConstraints = false
-    readingPane.addSubview(overlay)
-    NSLayoutConstraint.activate([
-      overlay.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
-      overlay.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
-      overlay.topAnchor.constraint(equalTo: canvas.topAnchor),
-      overlay.bottomAnchor.constraint(equalTo: canvas.bottomAnchor)
-    ])
-    readingPane.layoutSubtreeIfNeeded()
-    recognitionArea = overlay
-    window?.makeFirstResponder(overlay)
-    (window as? WorkspaceWindow)?.workspaceTabs.refresh()
-  }
-  func endRecognitionArea() {
-    guard let area = recognitionArea else { return }
-    area.removeFromSuperview()
-    recognitionArea = nil
-    window?.makeFirstResponder(canvas)
-    (window as? WorkspaceWindow)?.workspaceTabs.refresh()
+    startArea(capture: false)
   }
   @objc func visionAvailabilityChanged() {
     (window as? WorkspaceWindow)?.workspaceTabs.refresh()
-    if !vision.enabled { endRecognitionArea() }
+    if !vision.enabled, recognitionArea != nil { endArea() }
     if markupPalette.isShown, markupPalette.target == nil { markupPalette.showSelection() }
   }
   func recognize(_ regions: [RecognitionRegion]) {

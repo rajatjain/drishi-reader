@@ -134,7 +134,7 @@ private final class MarkHoverView: NSView {
     }
   }
   private func handle(_ event: NSEvent) -> NSEvent? {
-    guard reader.recognitionArea == nil, event.window === reader.window else { return event }
+    guard reader.activeArea == nil, event.window === reader.window else { return event }
     if event.type != .keyDown, let panel = reader.recognitionHost,
        panel.bounds.contains(panel.convert(event.locationInWindow, from: nil)) { down = nil; return event }
     if event.type != .keyDown, let surface,
@@ -174,7 +174,13 @@ private final class MarkHoverView: NSView {
     return event
   }
   func updatePointer(for event: NSEvent) {
-    if let area = reader.recognitionArea, area.bounds.contains(area.convert(event.locationInWindow, from: nil)) { NSCursor.crosshair.set(); return }
+    if let area = reader.activeArea {
+      let point = area.convert(event.locationInWindow, from: nil)
+      if area.bounds.contains(point) {
+        (area.palette?.frame.contains(point) == true ? NSCursor.arrow : NSCursor.crosshair).set()
+        return
+      }
+    }
     let location = event.locationInWindow
     if let surface, surface.visibleRect.contains(surface.convert(location, from: nil)) {
       NSCursor.arrow.set()
