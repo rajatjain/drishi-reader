@@ -19,6 +19,7 @@ extension Reader {
     host.translatesAutoresizingMaskIntoConstraints = false
     readingPane.addSubview(host)
     aiHost = host
+    updateAIFitLayout()
     readingPane.canvasTrailing.isActive = false
     let divider = AISidebarDivider(frame: .zero)
     divider.translatesAutoresizingMaskIntoConstraints = false
@@ -69,6 +70,7 @@ extension Reader {
     host.removeFromSuperview()
     aiHost = nil
     readingPane.canvasTrailing.isActive = true
+    updateAIFitLayout()
     window?.makeFirstResponder(canvas)
     (window as? WorkspaceWindow)?.workspaceTabs.refresh()
   }

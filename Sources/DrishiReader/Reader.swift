@@ -14,6 +14,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   var switcher: NSSegmentedControl { modeControl.segments }
   lazy var readingPane = ReadingPane(self)
   private(set) var fitsPage = false
+  private var layoutBeforeAIFit: PDFDisplayMode?
   private var pendingFit: DispatchWorkItem?
   let cloudLabel = NSTextField(labelWithString: "")
   lazy var split = WorkspaceSplitView(sidebar: sidebar.pane(modeControl: modeControl), detail: readingPane)
@@ -569,6 +570,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   func leaveFit() {
     guard fitsPage else { return }
     fitsPage = false
+    updateAIFitLayout()
     pendingFit?.cancel()
     readingPane.refresh()
   }
@@ -592,9 +594,31 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   }
   @objc func actualSize() { setZoom(1) }
   func applyLayout() {
-    canvas.displayMode = defaults.string(forKey: "layout") == "Single page" ? .singlePage : .singlePageContinuous
+    let mode: PDFDisplayMode = defaults.string(forKey: "layout") == "Single page" ? .singlePage : .singlePageContinuous
+    if layoutBeforeAIFit != nil {
+      layoutBeforeAIFit = mode
+      return
+    }
+    canvas.displayMode = mode
     scheduleFit()
   }
+  // When width limits the fitted scale, keep the extra vertical space blank
+  // instead of letting continuous layout fill it with adjacent pages.
+  func updateAIFitLayout() {
+    let mode: PDFDisplayMode
+    if fitsPage && aiHost != nil {
+      if layoutBeforeAIFit == nil { layoutBeforeAIFit = canvas.displayMode }
+      mode = .singlePage
+    } else if let previous = layoutBeforeAIFit {
+      layoutBeforeAIFit = nil
+      mode = previous
+    } else { return }
+    guard canvas.displayMode != mode else { return }
+    let page = canvas.currentPage
+    canvas.displayMode = mode
+    if let page { canvas.go(to: page) }
+  }
+
   func refitAfterResize(_ page: PDFPage) {
     guard !restoring, page.document === pdf else { return }
     fitCurrentPage(page, reveal: true)
@@ -608,6 +632,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   }
   @objc func fit() {
     fitsPage = true
+    updateAIFitLayout()
     fitCurrentPage(reveal: true)
   }
   private func fitCurrentPage(_ targetPage: PDFPage? = nil, reveal: Bool) {

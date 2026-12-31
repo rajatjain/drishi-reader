@@ -858,6 +858,13 @@ import Testing
     let rect = canvas.convert(page.bounds(for: canvas.displayBox), from: page)
     #expect(reader.fitsPage)
     #expect(canvas.currentPage === page)
+    if canvas.displayMode == .singlePageContinuous {
+      for other in [0, 2].compactMap({ reader.pdf.page(at: $0) }) {
+        let adjacent = canvas.convert(other.bounds(for: canvas.displayBox), from: other)
+        #expect(!canvas.bounds.intersects(adjacent))
+      }
+    }
+    #expect(canvas.visiblePages.count == 1)
     #expect(abs(min(canvas.bounds.width - rect.width, canvas.bounds.height - rect.height) - 12) < 2)
     #expect(canvas.bounds.insetBy(dx: -1, dy: -1).contains(rect))
   }
@@ -877,6 +884,8 @@ import Testing
   checkFit()
   divider.mouseUp(with: try event(.leftMouseUp, -100))
   reader.actualSize()
+  #expect(canvas.displayMode == .singlePageContinuous)
+  #expect(canvas.currentPage === page)
   let saved = host.frame.width
   #expect(abs(saved - initial - 100) <= 1)
   layout(850)
@@ -894,4 +903,19 @@ import Testing
   #expect(reopened.frame.width == initial)
   #expect(!reader.fitsPage && canvas.scaleFactor == 1)
   #expect(prefs.double(forKey: AISidebarDivider.preferenceKey) == 0)
+  reader.fit()
+  reader.showPage(page)
+  reader.closeAI()
+  layout(1400)
+  #expect(canvas.displayMode == .singlePageContinuous)
+  reader.showAI(preferences: prefs)
+  layout(1400)
+  checkFit()
+  reader.nextPage()
+  #expect(canvas.currentPage === reader.pdf.page(at: 2))
+  reader.previousPage()
+  checkFit()
+  reader.closeAI()
+  #expect(canvas.displayMode == .singlePageContinuous)
+  #expect(canvas.currentPage === page)
 }
