@@ -617,8 +617,11 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     let rendered = canvas.convert(box, from: page)
     let viewport = scroll.contentSize
     guard rendered.width > 0, rendered.height > 0, viewport.width > 12, viewport.height > 12 else { return }
-    let scale = canvas.scaleFactor * min((viewport.width - 12) / rendered.width, (viewport.height - 12) / rendered.height)
-    if abs(scale - canvas.scaleFactor) > 0.0005 { canvas.scaleFactor = scale }
+    // Measure the error on screen. A tiny scale delta can span several points on a scanned page.
+    let ratio = min((viewport.width - 12) / rendered.width, (viewport.height - 12) / rendered.height)
+    if abs(ratio - 1) * max(rendered.width, rendered.height) >= 0.5 {
+      canvas.scaleFactor *= ratio
+    }
     if reveal {
       let clip = scroll.contentView
       let target = clip.convert(canvas.convert(box, from: page), from: canvas)

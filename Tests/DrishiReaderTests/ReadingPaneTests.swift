@@ -817,7 +817,11 @@ import Testing
     prefs.set(directory.appending(path: "missing").path, forKey: connections.key(tool))
   }
   let doc = PDFDocument()
-  doc.insert(PDFPage(), at: 0)
+  for index in 0..<3 {
+    let page = PDFPage()
+    page.setBounds(CGRect(x: 0, y: 0, width: index == 1 ? 6000 : 9500, height: 8000), for: .mediaBox)
+    doc.insert(page, at: doc.pageCount)
+  }
   let url = directory.appending(path: "Resize.pdf")
   try #require(doc.write(to: url))
   let reader = try Reader(url: url, store: store)
@@ -845,13 +849,34 @@ import Testing
   let parent = try #require(reader.readingPane.superview)
   let center = divider.convert(NSPoint(x: divider.bounds.midX, y: 100), to: parent)
   #expect(reader.readingPane.hitTest(center) === divider)
+  let canvas = reader.canvas
+  let page = try #require(reader.pdf.page(at: 1))
+  canvas.displayMode = .singlePageContinuous
+  reader.fit()
+  reader.showPage(page)
+  func checkFit() {
+    let rect = canvas.convert(page.bounds(for: canvas.displayBox), from: page)
+    #expect(reader.fitsPage)
+    #expect(canvas.currentPage === page)
+    #expect(abs(min(canvas.bounds.width - rect.width, canvas.bounds.height - rect.height) - 12) < 2)
+    #expect(canvas.bounds.insetBy(dx: -1, dy: -1).contains(rect))
+  }
+  checkFit()
   divider.mouseDown(with: try event(.leftMouseDown, 0))
+  for delta in stride(from: -240, through: -270, by: -1) {
+    divider.mouseDragged(with: try event(.leftMouseDragged, CGFloat(delta)))
+    checkFit()
+  }
   divider.mouseDragged(with: try event(.leftMouseDragged, -140))
+  checkFit()
   #expect(abs(host.frame.width - initial - 140) <= 1)
   divider.mouseDragged(with: try event(.leftMouseDragged, 500))
+  checkFit()
   #expect(host.frame.width == 310)
   divider.mouseDragged(with: try event(.leftMouseDragged, -100))
+  checkFit()
   divider.mouseUp(with: try event(.leftMouseUp, -100))
+  reader.actualSize()
   let saved = host.frame.width
   #expect(abs(saved - initial - 100) <= 1)
   layout(850)
@@ -867,5 +892,6 @@ import Testing
   let reset = try #require(reader.aiDivider)
   reset.mouseDown(with: try event(.leftMouseDown, 0, clicks: 2))
   #expect(reopened.frame.width == initial)
+  #expect(!reader.fitsPage && canvas.scaleFactor == 1)
   #expect(prefs.double(forKey: AISidebarDivider.preferenceKey) == 0)
 }
