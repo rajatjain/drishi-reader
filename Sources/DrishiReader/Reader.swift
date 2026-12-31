@@ -1,9 +1,8 @@
+import DrishiAIUI
 import AppKit
-import ImageIO
 import PDFKit
 import SwiftUI
 import QuartzCore
-import UniformTypeIdentifiers
 
 final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   let store: Store
@@ -35,17 +34,15 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     window?.isDocumentEdited = edited
     App.shared.model.revision += 1
   }
-  let vision: VisionOCR
   var activeArea: PageArea?
-  var recognitionArea: PageArea? { activeArea?.isCapture == false ? activeArea : nil }
   var copyPNG: (Data) -> Bool = { data in
     let board = NSPasteboard.general
     board.clearContents()
     return board.setData(data, forType: .png)
   }
   weak var captureNotice: NSView?
-  var recognitionHost: NSHostingView<RecognitionResult>?
-  var recognitionTask: Task<Void, Never>?
+  var aiHost: NSHostingView<AISidebar>?
+  var aiChat: ReaderChat?
   let markupColors: MarkupColors
   lazy var markupPalette = MarkupPalette(self)
   var entry: Entry { store.entry(url) ?? openingEntry }
@@ -55,8 +52,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   var restoring = true, readingWork: DispatchWorkItem?
   var refreshTimer: Timer?
   var positionKeyCache: (PDFPage, String)?
-  init(url: URL, store: Store = .shared, in existing: WorkspaceWindow? = nil, document: PDFDocument? = nil, sessionTab: ReadingSession.Tab? = nil, prepared: [PDFPage]? = nil, markupColors: MarkupColors = MarkupColors(), vision: VisionOCR? = nil) throws {
-    self.vision = vision ?? .shared
+  init(url: URL, store: Store = .shared, in existing: WorkspaceWindow? = nil, document: PDFDocument? = nil, sessionTab: ReadingSession.Tab? = nil, prepared: [PDFPage]? = nil, markupColors: MarkupColors = MarkupColors()) throws {
     self.markupColors = markupColors
     self.store = store
     self.url = url.standardizedFileURL
@@ -132,8 +128,6 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
         self, selector: #selector(viewChanged), name: NSView.boundsDidChangeNotification,
         object: clip)
     }
-    NotificationCenter.default.addObserver(self, selector: #selector(visionAvailabilityChanged),
-      name: VisionOCR.availabilityChanged, object: self.vision)
     _ = markupPalette
     sidebar.reload()
     pageChanged()
@@ -298,40 +292,11 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
   }
   static func pagePNG(_ page: PDFPage, box: PDFDisplayBox, region: CGRect? = nil) throws -> Data {
-    let bounds = page.bounds(for: box)
-    // Map a page-space selection into the rotated, box-relative drawing surface.
-    let transform = page.transform(for: box)
-    let full = bounds.applying(transform)
-    let crop = (region ?? bounds).intersection(bounds).applying(transform)
-    let width = crop.width, height = crop.height
-    guard width.isFinite, height.isFinite, width > 0, height > 0 else {
-      throw Failure("This page has invalid dimensions.")
-    }
-    // Render at 144 dpi, with a memory bound for oversized sheets.
-    let scale = min(2, 4096 / max(width, height))
-    let pixelsWide = max(1, Int(ceil(width * scale)))
-    let pixelsHigh = max(1, Int(ceil(height * scale)))
-    guard let context = CGContext(data: nil, width: pixelsWide, height: pixelsHigh,
-      bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-      throw Failure("Could not create an image for this page.")
-    }
-    context.setFillColor(gray: 1, alpha: 1)
-    context.fill(CGRect(x: 0, y: 0, width: pixelsWide, height: pixelsHigh))
-    context.scaleBy(x: scale, y: scale)
-    context.translateBy(x: full.minX - crop.minX, y: full.minY - crop.minY)
-    page.draw(with: box, to: context)
-    let data = NSMutableData()
-    guard let image = context.makeImage(),
-          let writer = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
-      throw Failure("Could not create the PNG.")
-    }
-    CGImageDestinationAddImage(writer, image, nil)
-    guard CGImageDestinationFinalize(writer) else { throw Failure("Could not encode this page as a PNG.") }
-    return data as Data
+    try AIPageContext.pagePNG(page, box: box, region: region)
   }
 
   @objc func pageChanged() {
+    aiChat?.objectWillChange.send()
     let i = canvas.currentPage.map { pdf.index(for: $0) } ?? 0
     readingPane.refresh()
     scheduleFit()
@@ -507,10 +472,11 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   }
   func windowShouldClose(_ sender: NSWindow) -> Bool { permitClose() }
   func windowWillClose(_ notification: Notification) {
+    aiChat?.stop()
+    closeAI()
     previewTask?.cancel()
     sidebar.cancelThumbnails()
     endArea()
-    closeRecognitionResult()
     markupPalette.stop()
     remember()
     readingWork?.cancel()

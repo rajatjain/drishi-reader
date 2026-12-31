@@ -1,0 +1,82 @@
+import DrishiAIUI
+import DrishiAI
+import PDFKit
+import SwiftUI
+
+extension Reader {
+  func toggleAI() {
+    if aiHost != nil { closeAI(); return }
+    showAI()
+  }
+
+  func showAI() {
+    endArea()
+    guard aiHost == nil else { return }
+    let chat = aiChat ?? ReaderChat(reader: self, connections: .shared)
+    aiChat = chat
+    let host = NSHostingView(rootView: AISidebar(chat: chat) { [weak self] in self?.closeAI() })
+    host.sizingOptions = []
+    host.translatesAutoresizingMaskIntoConstraints = false
+    readingPane.addSubview(host)
+    aiHost = host
+    readingPane.canvasTrailing.isActive = false
+    let preferred = host.widthAnchor.constraint(equalTo: readingPane.widthAnchor, multiplier: 0.37)
+    preferred.priority = .defaultHigh
+    let minimum = host.widthAnchor.constraint(greaterThanOrEqualToConstant: 310)
+    minimum.priority = .init(800)
+    NSLayoutConstraint.activate([
+      canvas.trailingAnchor.constraint(equalTo: host.leadingAnchor),
+      host.trailingAnchor.constraint(equalTo: readingPane.trailingAnchor),
+      host.topAnchor.constraint(equalTo: canvas.topAnchor),
+      host.bottomAnchor.constraint(equalTo: readingPane.bottomAnchor),
+      host.widthAnchor.constraint(lessThanOrEqualToConstant: 460),
+      host.widthAnchor.constraint(lessThanOrEqualTo: readingPane.widthAnchor),
+      preferred, minimum
+    ])
+    (window as? WorkspaceWindow)?.workspaceTabs.refresh()
+  }
+
+  func closeAI() {
+    guard let host = aiHost else { return }
+    host.removeFromSuperview()
+    aiHost = nil
+    readingPane.canvasTrailing.isActive = true
+    window?.makeFirstResponder(canvas)
+    (window as? WorkspaceWindow)?.workspaceTabs.refresh()
+  }
+
+  func attachArea(_ page: PDFPage, region: CGRect, action: ReaderChat.Action?) {
+    do {
+      let image = try Self.pagePNG(page, box: canvas.displayBox, region: region)
+      let number = pdf.index(for: page) + 1
+      let source = Source(label: "Area · p. \(number)", locator: String(number), images: [image])
+      showAI()
+      aiChat?.attach(source, action: action)
+    } catch { alert(error) }
+  }
+}
+
+typealias ReaderChat = AIChat
+
+extension AIChat {
+  convenience init(reader: Reader, connections: AIConnections) {
+    self.init(connections: connections, directory: reader.store.folder.appendingPathComponent("AI Chats"),
+              key: reader.url.standardizedFileURL.path,
+              canSave: { [weak reader] in reader?.pdf.isEncrypted == false },
+              pages: AIPageContext(current: { [weak reader] in
+                guard let reader, let page = reader.canvas.currentPage else { return 1 }
+                return reader.pdf.index(for: page) + 1
+              }, count: { [weak reader] in reader?.pdf.pageCount ?? 0 },
+              selectArea: { [weak reader] in reader?.startArea() },
+              load: { [weak reader] first, last in
+                guard let doc = reader?.pdf, let box = reader?.canvas.displayBox else { throw CancellationError() }
+                let source = try await AIPageContext.pageSource(doc, box: box, first: first, last: last)
+                guard reader?.pdf === doc else { throw AIError("The document changed. Reselect your pages.") }
+                return source
+              }),
+              jump: { [weak reader] locator in
+                guard let reader, let number = Int(locator), let page = reader.pdf.page(at: number - 1) else { return }
+                reader.visit { reader.showPage(page) }
+              })
+  }
+}

@@ -135,8 +135,6 @@ private final class MarkHoverView: NSView {
   }
   private func handle(_ event: NSEvent) -> NSEvent? {
     guard reader.activeArea == nil, event.window === reader.window else { return event }
-    if event.type != .keyDown, let panel = reader.recognitionHost,
-       panel.bounds.contains(panel.convert(event.locationInWindow, from: nil)) { down = nil; return event }
     if event.type != .keyDown, let surface,
        surface.bounds.contains(surface.convert(event.locationInWindow, from: nil)) {
       down = nil
@@ -345,15 +343,6 @@ private final class MarkHoverView: NSView {
     }
     if target != nil {
       append(editorActions())
-    } else if reader.vision.enabled {
-      append(MarkupButton("Recognize text", image: toolSymbol("text.viewfinder"), width: nil, height: 30, showsTitle: true) { [weak self] _ in
-        guard let self, let selection = heldSelection else { return }
-        let lines = selection.selectionsByLine()
-        let regions = selection.pages.map { page in
-          RecognitionRegion(page: page, lines: lines.filter { $0.pages.contains(page) }.map { $0.bounds(for: page) })
-        }
-        reader.recognize(regions)
-      })
     }
     return rows
   }

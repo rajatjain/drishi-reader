@@ -1,3 +1,4 @@
+import DrishiAIUI
 import PDFKit
 import SwiftUI
 
@@ -269,7 +270,7 @@ struct SettingsView: View {
           "Local PDFs and EPUBs remember your place on this Mac. Opened Drive PDFs remain available offline."
         ).font(Font(InterfaceFont.secondary)).foregroundStyle(.secondary)
       }.tabItem { Label("View", systemImage: "book") }
-      VisionSettings().tabItem { Label("Text Recognition", systemImage: "text.viewfinder") }
+      AISettings(connections: .shared).tabItem { Label("AI", systemImage: "sparkles") }
       Form {
         if let c = drive.credentials {
           LabeledContent("Google Drive", value: c.account)
@@ -293,7 +294,7 @@ struct SettingsView: View {
         }
         if !drive.status.isEmpty { Text(drive.status).font(Font(InterfaceFont.secondary)) }
       }.tabItem { Label("Google Drive", systemImage: "externaldrive") }
-    }.font(Font(InterfaceFont.body)).formStyle(.grouped).padding(12).frame(width: 480, height: 300)
+    }.font(Font(InterfaceFont.body)).formStyle(.grouped).padding(12).frame(width: 550, height: 430)
       .onChange(of: zoom) { _, _ in App.shared.readers.forEach { $0.applyDefaultZoom() } }
       .onChange(of: layout) { _, _ in App.shared.readers.forEach { $0.applyLayout() } }
       .onChange(of: matchDockPalette) { _, _ in App.shared.appearance() }

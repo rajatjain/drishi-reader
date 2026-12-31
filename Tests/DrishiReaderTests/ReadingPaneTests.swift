@@ -1,3 +1,5 @@
+import DrishiAIUI
+import DrishiAI
 import PDFKit
 import SwiftUI
 import Testing
@@ -694,9 +696,8 @@ import Testing
   page.rotation = 0
   reader.fit()
   window.contentView?.layoutSubtreeIfNeeded()
-  reader.startArea(capture: true)
+  reader.startArea()
   let area = try #require(reader.activeArea)
-  #expect(reader.recognitionArea == nil)
   let box = area.convert(canvas.convert(mark, from: page), from: canvas)
   func drag(_ start: CGPoint, _ end: CGPoint) throws {
     func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
@@ -720,4 +721,82 @@ import Testing
   let crop = try copied()
   #expect(abs(crop.pixelsWide - 160) <= 1 && abs(crop.pixelsHigh - 80) <= 1)
   #expect((crop.colorAt(x: 70, y: 35)?.greenComponent ?? 1) < 0.1)
+  // Use a private settings suite and a missing executable so the UI test is offline.
+  let suite = UUID().uuidString
+  let prefs = try #require(UserDefaults(suiteName: suite))
+  defer { prefs.removePersistentDomain(forName: suite) }
+  let connections = AIConnections(preferences: prefs)
+  connections.preferred = .server
+  prefs.set(dir.appendingPathComponent("missing-codex").path, forKey: connections.key(.server))
+  prefs.set(dir.appendingPathComponent("missing-claude").path, forKey: connections.key(.claude))
+  let chat = ReaderChat(reader: reader, connections: connections)
+  reader.aiChat = chat
+  for title in ["Ask AI", "Summarise", "Extract Text"] {
+    reader.startArea()
+    let overlay = try #require(reader.activeArea)
+    let frame = overlay.convert(canvas.convert(mark, from: page), from: canvas)
+    func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(with: type, location: overlay.convert(point, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 1, clickCount: 1, pressure: 1))
+    }
+    overlay.mouseDown(with: try mouse(.leftMouseDown, frame.origin))
+    overlay.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: frame.maxX, y: frame.maxY)))
+    let palette = try #require(overlay.palette?.content as? NSStackView)
+    let action = try #require(palette.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == title })
+    action.performClick(nil)
+    #expect(reader.activeArea == nil)
+    #expect(reader.aiHost != nil)
+    let source = try #require(chat.chat.sources.last)
+    #expect(source.locator == "2")
+    let png = try #require(source.images.first)
+    let bitmap = try #require(NSBitmapImageRep(data: png))
+    #expect(abs(bitmap.pixelsWide - 160) <= 1 && abs(bitmap.pixelsHigh - 80) <= 1)
+    #expect((bitmap.colorAt(x: 70, y: 35)?.greenComponent ?? 1) < 0.1)
+    #expect(chat.error.isEmpty == (title == "Ask AI"))
+    reader.closeAI()
+    window.contentView?.layoutSubtreeIfNeeded()
+    reader.fit()
+  }
+}
+
+@MainActor @Test func readerChatPinsAndRestoresSources() async throws {
+  _ = NSApplication.shared
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let store = Store(directory: directory)
+  let suite = UUID().uuidString
+  let prefs = try #require(UserDefaults(suiteName: suite))
+  defer {
+    prefs.removePersistentDomain(forName: suite)
+    try? FileManager.default.removeItem(at: directory)
+  }
+  let connections = AIConnections(preferences: prefs)
+  connections.preferred = .cli
+  #expect(AIConnections(preferences: prefs).preferred == .cli)
+  let doc = PDFDocument()
+  for _ in 0..<3 { doc.insert(PDFPage(), at: doc.pageCount) }
+  let url = directory.appendingPathComponent("Book.pdf")
+  try #require(doc.write(to: url))
+  let input = try #require(PDFDocument(url: url))
+  let source = try await AIPageContext.pageSource(input, box: .cropBox, first: 2, last: 3)
+  let reader = try Reader(url: url, store: store)
+  defer { reader.close() }
+  reader.finishOpening(nil, position: nil)
+  let chat = ReaderChat(reader: reader, connections: connections)
+  chat.addPages(0, 2)
+  #expect(!chat.error.isEmpty)
+  chat.attach(source)
+  let range = try #require(chat.chat.sources.first)
+  #expect(range.label == "Pages 2–3")
+  #expect(range.images.count == 2)
+  reader.showPage(try #require(reader.pdf.page(at: 0)))
+  #expect(chat.chat.sources.first?.id == range.id)
+  let reopened = ReaderChat(reader: reader, connections: connections)
+  #expect(reopened.chat.sources.first?.id == range.id)
+  reopened.open()
+  #expect(reopened.chat.sources.isEmpty)
+  let previous = try #require(reopened.saved.first)
+  reopened.open(previous)
+  reopened.deleteCurrent()
+  #expect(ReaderChat(reader: reader, connections: connections).saved.isEmpty)
 }

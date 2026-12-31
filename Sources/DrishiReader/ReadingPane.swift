@@ -90,12 +90,14 @@ final class ReadingPane: NSView, NSTextFieldDelegate {
     items.forEach(stack.addArrangedSubview)
     controls.measure()
     for v in [canvas, controls] { v.translatesAutoresizingMaskIntoConstraints = false }
+    let controlCenter = controls.centerXAnchor.constraint(equalTo: canvas.centerXAnchor)
+    controlCenter.priority = .defaultHigh
     canvasTrailing = canvas.trailingAnchor.constraint(equalTo: trailingAnchor)
     canvasTop = canvas.topAnchor.constraint(equalTo: topAnchor)
     NSLayoutConstraint.activate([
       canvas.leadingAnchor.constraint(equalTo: leadingAnchor), canvasTrailing,
       canvasTop, canvas.bottomAnchor.constraint(equalTo: bottomAnchor),
-      controls.centerXAnchor.constraint(equalTo: centerXAnchor), controls.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+      controlCenter, controls.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
       controls.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 4),
     ])
   }

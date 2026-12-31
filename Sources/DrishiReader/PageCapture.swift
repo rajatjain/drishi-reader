@@ -2,15 +2,13 @@ import AppKit
 import PDFKit
 
 extension Reader {
-  func startArea(capture: Bool) {
+  func startArea() {
     endArea()
     captureNotice?.removeFromSuperview()
-    closeRecognitionResult()
     canvas.clearSelection()
     markupPalette.dismiss()
     let overlay = PageArea()
     overlay.reader = self
-    overlay.isCapture = capture
     overlay.translatesAutoresizingMaskIntoConstraints = false
     readingPane.addSubview(overlay)
     NSLayoutConstraint.activate([
@@ -93,7 +91,6 @@ extension Reader {
 
 final class PageArea: NSView {
   weak var reader: Reader?
-  var isCapture = false
   private(set) var palette: ReaderToolbarSurface?
   private var page: PDFPage?
   private var start: CGPoint = .zero
@@ -135,18 +132,11 @@ final class PageArea: NSView {
 
   override func mouseUp(with event: NSEvent) {
     mouseDragged(with: event)
-    guard let reader else { return }
-    guard let page, selection.width >= 3, selection.height >= 3 else {
+    guard reader != nil, page != nil, selection.width >= 3, selection.height >= 3 else {
       cancelArea()
       return
     }
-    if isCapture {
-      showPalette()
-    } else {
-      let rect = reader.canvas.convert(selection, from: self)
-      reader.endArea()
-      reader.recognize([RecognitionRegion(page: page, lines: [reader.canvas.convert(rect, to: page)])])
-    }
+    showPalette()
   }
 
   private func showPalette() {
@@ -163,7 +153,20 @@ final class PageArea: NSView {
       close.toolTip = "Cancel selection"
       close.setAccessibilityLabel("Cancel selection")
       ReaderToolbarSurface.style(close)
-      let stack = NSStackView(views: [copy, save, close])
+      let extract = NSButton(title: "Extract Text", target: self, action: #selector(extractText))
+      let summary = NSButton(title: "Summarise", target: self, action: #selector(summarise))
+      let ask = NSButton(title: "Ask AI", target: self, action: #selector(askAI))
+      for (button, symbol) in [(extract, "text.viewfinder"), (summary, "text.alignleft"), (ask, "sparkles")] {
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        button.isEnabled = reader?.aiChat?.busy != true
+      }
+      let buttons = [copy, save, extract, summary, ask]
+      for button in buttons {
+        button.toolTip = button.title
+        button.setAccessibilityLabel(button.title)
+      }
+      let stack = NSStackView(views: buttons + [close])
       stack.spacing = ReaderToolbarSurface.spacing
       let surface = AnnotationToolbarSurface(content: stack)
       surface.setFrameSize(surface.intrinsicContentSize)
@@ -181,6 +184,15 @@ final class PageArea: NSView {
 
   private func positionPalette() {
     guard let palette, !palette.isHidden else { return }
+    if let stack = palette.content as? NSStackView {
+      let buttons = stack.arrangedSubviews.compactMap { $0 as? NSButton }.dropLast()
+      let compact = bounds.width < 650
+      for button in buttons {
+        button.imagePosition = compact ? .imageOnly : .imageLeading
+      }
+      palette.measure()
+      palette.setFrameSize(palette.intrinsicContentSize)
+    }
     let size = palette.frame.size
     let below = selection.minY - size.height - 10
     let y = below >= 0 ? below : min(bounds.height - size.height, selection.maxY + 10)
@@ -189,6 +201,18 @@ final class PageArea: NSView {
   }
 
   @objc private func cancelArea() { reader?.endArea() }
+  @objc private func extractText() { useAI(.extract) }
+  @objc private func summarise() { useAI(.summarize) }
+  @objc private func askAI() { useAI(nil) }
+
+  private func useAI(_ action: ReaderChat.Action?) {
+    guard let reader, let page, page.document === reader.pdf else { cancelArea(); return }
+    let rect = reader.canvas.convert(selection, from: self)
+    let region = reader.canvas.convert(rect, to: page).standardized.intersection(page.bounds(for: reader.canvas.displayBox))
+    guard !region.isEmpty else { cancelArea(); return }
+    reader.attachArea(page, region: region, action: action)
+  }
+
   @objc private func copyImage() { finish(save: false) }
   @objc private func saveImage() { finish(save: true) }
 
@@ -206,20 +230,16 @@ final class PageArea: NSView {
     guard !selection.isEmpty else { return }
     let border = NSBezierPath(rect: selection.insetBy(dx: 0.5, dy: 0.5))
     NSColor.controlAccentColor.setStroke()
-    if isCapture {
-      let shade = NSBezierPath(rect: bounds)
-      shade.append(NSBezierPath(rect: selection))
-      shade.windingRule = .evenOdd
-      NSColor.black.withAlphaComponent(0.16).setFill()
-      shade.fill()
-      NSColor.white.setFill()
-      for point in corners {
-        let handle = NSBezierPath(rect: CGRect(x: point.x-3, y: point.y-3, width: 6, height: 6))
-        handle.fill()
-        handle.stroke()
-      }
-    } else {
-      border.setLineDash([5, 3], count: 2, phase: 0)
+    let shade = NSBezierPath(rect: bounds)
+    shade.append(NSBezierPath(rect: selection))
+    shade.windingRule = .evenOdd
+    NSColor.black.withAlphaComponent(0.16).setFill()
+    shade.fill()
+    NSColor.white.setFill()
+    for point in corners {
+      let handle = NSBezierPath(rect: CGRect(x: point.x-3, y: point.y-3, width: 6, height: 6))
+      handle.fill()
+      handle.stroke()
     }
     border.stroke()
   }
