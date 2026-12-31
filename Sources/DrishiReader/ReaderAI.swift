@@ -9,7 +9,7 @@ extension Reader {
     showAI()
   }
 
-  func showAI() {
+  func showAI(preferences: UserDefaults = .standard) {
     endArea()
     guard aiHost == nil else { return }
     let chat = aiChat ?? ReaderChat(reader: self, connections: .shared)
@@ -20,24 +20,52 @@ extension Reader {
     readingPane.addSubview(host)
     aiHost = host
     readingPane.canvasTrailing.isActive = false
-    let preferred = host.widthAnchor.constraint(equalTo: readingPane.widthAnchor, multiplier: 0.37)
-    preferred.priority = .defaultHigh
-    let minimum = host.widthAnchor.constraint(greaterThanOrEqualToConstant: 310)
-    minimum.priority = .init(800)
+    let divider = AISidebarDivider(frame: .zero)
+    divider.translatesAutoresizingMaskIntoConstraints = false
+    readingPane.addSubview(divider)
+    aiDivider = divider
+
+    // Keep the preferred width intact while a smaller window temporarily limits it.
+    let automatic = host.widthAnchor.constraint(equalTo: readingPane.widthAnchor, multiplier: 0.37)
+    automatic.priority = .defaultHigh
+    let defaultCap = host.widthAnchor.constraint(lessThanOrEqualToConstant: 460)
+    defaultCap.priority = .init(760)
+    let preferred = host.widthAnchor.constraint(equalToConstant: 0)
+    preferred.priority = .init(800)
+    let spaceForPDF = canvas.widthAnchor.constraint(greaterThanOrEqualToConstant: AISidebarDivider.documentMinimum)
+    spaceForPDF.priority = .init(850)
+    let minimum = host.widthAnchor.constraint(greaterThanOrEqualToConstant: AISidebarDivider.minimum)
+    minimum.priority = .init(900)
+    preferred.constant = preferences.double(forKey: AISidebarDivider.preferenceKey)
+    preferred.isActive = preferred.constant > 0
     NSLayoutConstraint.activate([
       canvas.trailingAnchor.constraint(equalTo: host.leadingAnchor),
       host.trailingAnchor.constraint(equalTo: readingPane.trailingAnchor),
       host.topAnchor.constraint(equalTo: canvas.topAnchor),
       host.bottomAnchor.constraint(equalTo: readingPane.bottomAnchor),
-      host.widthAnchor.constraint(lessThanOrEqualToConstant: 460),
-      host.widthAnchor.constraint(lessThanOrEqualTo: readingPane.widthAnchor),
-      preferred, minimum
+      host.widthAnchor.constraint(lessThanOrEqualTo: readingPane.widthAnchor,
+                                  multiplier: AISidebarDivider.maximumFraction),
+      automatic, defaultCap, spaceForPDF, minimum,
+      divider.centerXAnchor.constraint(equalTo: host.leadingAnchor),
+      divider.widthAnchor.constraint(equalToConstant: AISidebarDivider.hitWidth),
+      divider.topAnchor.constraint(equalTo: host.topAnchor),
+      divider.bottomAnchor.constraint(equalTo: host.bottomAnchor)
     ])
+    divider.dimensions = { [weak host] in
+      (host?.frame.width ?? 0, host?.superview?.bounds.width ?? 0)
+    }
+    divider.resize = { [weak host] width in
+      preferred.constant = width
+      preferred.isActive = width > 0
+      preferences.set(width, forKey: AISidebarDivider.preferenceKey)
+      host?.superview?.layoutSubtreeIfNeeded()
+    }
     (window as? WorkspaceWindow)?.workspaceTabs.refresh()
   }
 
   func closeAI() {
     guard let host = aiHost else { return }
+    aiDivider?.removeFromSuperview()
     host.removeFromSuperview()
     aiHost = nil
     readingPane.canvasTrailing.isActive = true

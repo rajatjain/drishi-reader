@@ -40,6 +40,8 @@ Open a local EPUB from Finder, Open File (⌘O), or Home. EPUB and PDF documents
 
 Click **Ask AI** (sparkles) beside the camera. Choose an installed Codex connection on first use or in **Settings → AI**. Both connections use ChatGPT sign-in. Run `codex login` in Terminal if needed. Use **Details → Locate** for a trusted executable outside the usual paths. Claude Code detection is informational only. There is no automatic fallback to another connection or an API key.
 
+Drag the left edge of Ask AI to resize it. The app remembers your preferred width. Double-click the divider to restore automatic sizing.
+
 - Attach the current page, a range of up to 100 pages, a selected rectangle or a clipboard image. Click an attachment to preview it or × to remove it. Page attachments use embedded text where available and PNGs for textless pages. Select an area for diagrams or poor text layers. The combined request limit is 20 images, 32 MiB of image data and 500,000 bytes of text including history and formatting. Models may impose smaller limits.
 - **Summarise** and **Extract Text** in the camera selection palette send that rectangle immediately after setup. **Ask AI** just attaches it. From the sidebar, quick actions or a question (⌘Return) use all pinned attachments. Click a response's source to return to the first page of that source.
 - The connection menu changes the current chat. A switch can include full history, edited local excerpts, or attachments only. Earlier turns remain visible locally. The selected sharing boundary also applies to follow-ups. Start a new chat for unrelated questions. Removing attachments does not remove text already quoted in chat.

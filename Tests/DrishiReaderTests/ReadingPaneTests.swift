@@ -800,3 +800,72 @@ import Testing
   reopened.deleteCurrent()
   #expect(ReaderChat(reader: reader, connections: connections).saved.isEmpty)
 }
+
+@MainActor @Test func aiDividerResizesRestoresAndResets() throws {
+  _ = NSApplication.shared
+  let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  let store = Store(directory: directory)
+  let suite = UUID().uuidString
+  let prefs = try #require(UserDefaults(suiteName: suite))
+  defer {
+    prefs.removePersistentDomain(forName: suite)
+    try? FileManager.default.removeItem(at: directory)
+  }
+  let connections = AIConnections(preferences: prefs)
+  connections.preferred = .cli
+  for tool in [Connection.cli, .claude] {
+    prefs.set(directory.appending(path: "missing").path, forKey: connections.key(tool))
+  }
+  let doc = PDFDocument()
+  doc.insert(PDFPage(), at: 0)
+  let url = directory.appending(path: "Resize.pdf")
+  try #require(doc.write(to: url))
+  let reader = try Reader(url: url, store: store)
+  defer { reader.close() }
+  reader.finishOpening(nil, position: nil)
+  reader.aiChat = ReaderChat(reader: reader, connections: connections)
+  let window = try #require(reader.window)
+  func layout(_ width: CGFloat) {
+    window.setContentSize(NSSize(width: width, height: 700))
+    window.contentView?.layoutSubtreeIfNeeded()
+  }
+  reader.showAI(preferences: prefs)
+  layout(1400)
+  let host = try #require(reader.aiHost)
+  let divider = try #require(reader.aiDivider)
+  let initial = host.frame.width
+  let x = divider.convert(NSPoint(x: divider.bounds.midX, y: 100), to: nil).x
+  func event(_ type: NSEvent.EventType, _ delta: CGFloat, clicks: Int = 1) throws -> NSEvent {
+    try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: x + delta, y: 100),
+      modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+      eventNumber: 1, clickCount: clicks, pressure: 1))
+  }
+  #expect(abs(divider.frame.midX - host.frame.minX) <= 1)
+  #expect(divider.frame.height == host.frame.height)
+  let parent = try #require(reader.readingPane.superview)
+  let center = divider.convert(NSPoint(x: divider.bounds.midX, y: 100), to: parent)
+  #expect(reader.readingPane.hitTest(center) === divider)
+  divider.mouseDown(with: try event(.leftMouseDown, 0))
+  divider.mouseDragged(with: try event(.leftMouseDragged, -140))
+  #expect(abs(host.frame.width - initial - 140) <= 1)
+  divider.mouseDragged(with: try event(.leftMouseDragged, 500))
+  #expect(host.frame.width == 310)
+  divider.mouseDragged(with: try event(.leftMouseDragged, -100))
+  divider.mouseUp(with: try event(.leftMouseUp, -100))
+  let saved = host.frame.width
+  #expect(abs(saved - initial - 100) <= 1)
+  layout(850)
+  #expect(host.frame.width < saved)
+  layout(1400)
+  #expect(host.frame.width == saved)
+  reader.closeAI()
+  #expect(divider.superview == nil)
+  reader.showAI(preferences: prefs)
+  layout(1400)
+  let reopened = try #require(reader.aiHost)
+  #expect(reopened.frame.width == saved)
+  let reset = try #require(reader.aiDivider)
+  reset.mouseDown(with: try event(.leftMouseDown, 0, clicks: 2))
+  #expect(reopened.frame.width == initial)
+  #expect(prefs.double(forKey: AISidebarDivider.preferenceKey) == 0)
+}
