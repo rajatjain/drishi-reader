@@ -1,4 +1,5 @@
 import SwiftUI
+import DrishiAIUI
 
 final class EPUBHostingController: NSHostingController<EPUBReadingView> {
   @objc func findText() { rootView.reader.showFind = true }
@@ -43,6 +44,18 @@ struct EPUBReadingView: View {
         }
       }
     } detail: {
+      AISidebarSplit(presented: reader.askingAI) {
+        bookPane
+      } sidebar: {
+        ReaderAISidebar(chat: reader.chat) { reader.askingAI = false }
+      }
+      .onChange(of: reader.askingAI) {
+        if reader.askingAI { reader.chat.refreshContext(checkSelection: true) }
+      }
+    }.frame(minWidth: 680, minHeight: 420)
+  }
+
+  private var bookPane: some View {
       VStack(spacing: 0) {
         if reader.showFind {
           DocumentFindBar(result: reader.matches, search: { reader.call("findText", $0) },
@@ -103,7 +116,6 @@ struct EPUBReadingView: View {
           }
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
-    }.frame(minWidth: 680, minHeight: 420)
     .onChange(of: [font, String(size), alignment, palette, scheme == .dark ? "dark" : "light"], initial: true) {
       reader.settings = ["font": font, "size": size, "alignment": alignment,
                          "text": scheme == .dark ? "#edf1e9" : "#252924",

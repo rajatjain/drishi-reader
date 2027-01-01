@@ -36,9 +36,11 @@ Open a local EPUB from Finder, Open File (⌘O), or Home. EPUB and PDF documents
 - **⌘S** writes edits to the PDF. A small cobalt dot marks unsaved edits in the title and tab. **⌘Z** undoes an edit and **⇧⌘Z** redoes it before saving. Deleting a highlight created since the last save clears the dot when it cancels the last outstanding edit. Closing prompts to save, discard, or keep editing.
 - Settings offers system, light, and dark color modes, four Drishi Feed palettes, and native toolbar appearances. Liquid Glass requires macOS 26 or later. The selection tools, annotation editor, and bottom reading controls share the window appearance. Regular uses a solid surface. Liquid Glass uses native glass. macOS controls system sheets and accessibility effects. Dark page rendering is display-only and affects embedded images.
 
-## Ask AI about a PDF
+## Ask AI about a PDF or EPUB
 
-Click **Ask AI** (sparkles) beside **Select Area**. Choose an installed Codex connection on first use or in **Settings → AI**. Both connections use ChatGPT sign-in. Run `codex login` in Terminal if needed. Use **Details → Locate** for a trusted executable outside the usual paths. Claude Code detection is informational only. There is no automatic fallback to another connection or an API key.
+Click **Ask AI** (sparkles) in the document toolbar. Choose an installed Codex connection on first use or in **Settings → AI**. Both connections use ChatGPT sign-in. Run `codex login` in Terminal if needed. Use **Details → Locate** for a trusted executable outside the usual paths. Claude Code detection is informational only. There is no automatic fallback to another connection or an API key.
+
+A new chat automatically uses the current PDF page or the visible part of an EPUB. Selecting PDF text, a rectangle or EPUB text limits the context to that selection. Click the compact title above the question to preview the source. The page follows navigation until the first question or quick action. Follow-ups keep that snapshot. Attaching another source starts a fresh chat. Opening the panel alone sends no article or page to the AI provider.
 
 Drag the left edge of Ask AI to resize it. The app remembers your preferred width. Double-click the divider to restore automatic sizing. While Ask AI is open, **Fit Page** shows one page at a time. Closing Ask AI or leaving Fit Page restores your chosen scrolling layout.
 

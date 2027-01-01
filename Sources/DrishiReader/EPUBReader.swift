@@ -1,5 +1,7 @@
 import SwiftUI
 import WebKit
+import DrishiAIUI
+import DrishiAI
 
 extension URL {
   var isEPUB: Bool { pathExtension.lowercased() == "epub" }
@@ -22,6 +24,33 @@ struct EPUBPosition: Codable {
   let store: Store
   weak var webView: WKWebView?
   static let shell = Bundle.module.url(forResource: "reader", withExtension: "html", subdirectory: "Resources/EPUB")
+  @Published var askingAI = false
+  private var aiSession: AIChat?
+  var chat: AIChat {
+    if let aiSession { return aiSession }
+    let session = AIChat(directory: store.folder.appendingPathComponent("AI Chats"),
+                         key: url.standardizedFileURL.path,
+                         options: [AIContextOption("Visible Page", icon: "book") { [weak self] in
+                           guard let self else { throw CancellationError() }
+                           return try await self.pageSource()
+                         }], automatic: { [weak self] in
+                           guard let self else { throw CancellationError() }
+                           return try await self.pageSource()
+                         }, jump: { [weak self] locator in self?.call("showAISource", locator) })
+    aiSession = session
+    return session
+  }
+
+  private var pageNumber: Int?
+  private func pageSource() async throws -> Source {
+    guard let position else { throw AIError("Wait for the book to finish opening.") }
+    let chapter = position.chapter + 1
+    let page = paginated ? pageNumber : nil
+    let location = "Ch. \(chapter) · " + (page.map { "p. \($0)" } ?? position.percentageLabel)
+    let detail = page == nil ? "Chapter \(chapter) · Visible page" : (pageLabel ?? location)
+    return try await AIPageContext.epubPage(in: webView, title: FileRow.displayTitle(entry.name), location: location, detail: detail)
+  }
+
   @Published var appearanceTab = false
   @Published var sidebarHidden = false
   @Published var atStart = true
@@ -109,8 +138,9 @@ struct EPUBPosition: Codable {
       atEnd = data["atEnd"] as? Bool ?? false
       if data["chapterPages"] as? Bool == true, let page = data["displayPage"] as? Int,
          let total = data["displayTotal"] as? Int, page > 0, total >= page {
+        pageNumber = page
         pageLabel = "Chapter \(chapter + 1) · Page \(page) of \(total)"
-      } else { pageLabel = nil }
+      } else { pageLabel = nil; pageNumber = nil }
       if let location = data["location"] as? Int, let total = data["total"] as? Int,
          location > 0, location <= total {
         locationLabel = "Location \(location.formatted()) of \(total.formatted())"
@@ -118,6 +148,7 @@ struct EPUBPosition: Codable {
       position = EPUBPosition(cfi: cfi, revision: revision, chapter: chapter,
                               progress: min(1, max(0, progress)), readAt: Date().timeIntervalSince1970,
                               scrollOffset: data["scrollOffset"] as? Double)
+      if askingAI { chat.refreshContext() }
       if remember {
         needsSave = true
         pendingSave?.cancel()
@@ -167,6 +198,7 @@ struct EPUBPosition: Codable {
   }
 
   func close() {
+    aiSession?.stop()
     opening?.cancel()
     flushPosition()
     webView?.configuration.userContentController.removeScriptMessageHandler(forName: "reader")

@@ -1,4 +1,5 @@
 import AppKit
+import DrishiAIUI
 import Testing
 import WebKit
 @testable import DrishiReader
@@ -319,6 +320,13 @@ extension EPUBReaderTests {
     }
     throw Failure("Timed out waiting for the EPUB page to turn.")
   }
+  func visibleSource() async throws -> String {
+    let page = try await AIPageContext.epubPage(in: view, title: "Test", location: "Page", detail: "Test page")
+    #expect(!page.locator.isEmpty)
+    #expect(!page.text.isEmpty)
+    return page.text
+  }
+  let firstText = try await visibleSource()
   let originalPage = try await displayedPage()
   let original = try await screen()
   let originalPosition = reader.position?.cfi
@@ -337,6 +345,8 @@ extension EPUBReaderTests {
   try await waitForTurn(from: originalPosition)
   if let pageLabel { #expect(reader.pageLabel != pageLabel) }
   try await verifyBookProgress(reader, in: view)
+  let secondText = try await visibleSource()
+  #expect(firstText != secondText)
   let next = try await screen()
   #expect(next != original)
   let nextPosition = reader.position?.cfi

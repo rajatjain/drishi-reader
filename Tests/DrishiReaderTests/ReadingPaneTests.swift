@@ -369,7 +369,7 @@ import Testing
   let tools = try #require(palette.surface)
   let actions = buttons(in: tools)
   #expect(actions.map { $0.accessibilityLabel() } == ["Highlight", "Highlight color", "Underline", "Underline color",
-                                      "Strikethrough", "Strikethrough color"])
+                                      "Strikethrough", "Strikethrough color", "Ask AI"])
   window.contentView?.layoutSubtreeIfNeeded()
   for button in actions where !button.title.isEmpty {
     #expect(button.title == button.accessibilityLabel())
@@ -404,6 +404,20 @@ import Testing
       }
     }
   }
+  let connections = AIConnections(preferences: prefs)
+  connections.preferred = .server
+  reader.aiChat = ReaderChat(reader: reader, connections: connections)
+  try control("Ask AI").performClick(nil)
+  #expect(reader.aiHost != nil)
+  #expect(!palette.isShown)
+  let chat = try #require(reader.aiChat)
+  #expect(chat.chat.sources.first?.text == "Choose")
+  #expect(chat.chat.sources.first?.locator == "1")
+  #expect(chat.chat.turns.isEmpty && !chat.busy && !reader.dirty)
+  reader.closeAI()
+  window.contentView?.layoutSubtreeIfNeeded()
+  reader.canvas.setCurrentSelection(selection, animate: false)
+  palette.showSelection()
   try control("Highlight color").performClick(nil)
   let paletteSurface = try #require(palette.surface)
   let back = try control("Back to annotation tools")
@@ -792,11 +806,15 @@ import Testing
   reader.showPage(try #require(reader.pdf.page(at: 0)))
   #expect(chat.chat.sources.first?.id == range.id)
   let reopened = ReaderChat(reader: reader, connections: connections)
-  #expect(reopened.chat.sources.first?.id == range.id)
-  reopened.open()
   #expect(reopened.chat.sources.isEmpty)
+  reopened.refreshContext()
+  while reopened.busy { await Task.yield() }
+  #expect(reopened.chat.sources.first?.preview?.location == "p. 1")
+  #expect(reopened.saved.count == 1)
   let previous = try #require(reopened.saved.first)
   reopened.open(previous)
+  reopened.refreshContext()
+  #expect(reopened.chat.sources.first?.id == range.id)
   reopened.deleteCurrent()
   #expect(ReaderChat(reader: reader, connections: connections).saved.isEmpty)
 }

@@ -298,6 +298,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
   }
 
   @objc func pageChanged() {
+    if aiHost != nil { aiChat?.refreshContext() }
     aiChat?.objectWillChange.send()
     let i = canvas.currentPage.map { pdf.index(for: $0) } ?? 0
     readingPane.refresh()

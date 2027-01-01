@@ -203,7 +203,7 @@ final class PageArea: NSView {
   @objc private func cancelArea() { reader?.endArea() }
   @objc private func extractText() { useAI(.extract) }
   @objc private func summarise() { useAI(.summarize) }
-  @objc private func askAI() { useAI(nil) }
+  @objc func askAI() { useAI(nil) }
 
   private func useAI(_ action: ReaderChat.Action?) {
     guard let reader, let page, page.document === reader.pdf else { cancelArea(); return }

@@ -395,6 +395,7 @@ async function turnPage(delta, animate) {
         }
     }
 }
+function showAISource(cfi) { return inReadingOrder(() => rendition.display(cfi)); }
 function goChapter(i) { return inReadingOrder(() => rendition.display(toc[i].href)); }
 async function findText(query) {
     const generation = ++searchGeneration;

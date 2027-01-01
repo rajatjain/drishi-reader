@@ -5,6 +5,12 @@ import SwiftUI
 
 extension Reader {
   func toggleAI() {
+    if let area = activeArea, area.palette != nil { area.askAI(); return }
+    if let selection = canvas.currentSelection, selection.string?.isEmpty == false {
+      canvas.clearSelection()
+      askAboutSelection(selection)
+      return
+    }
     if aiHost != nil { closeAI(); return }
     showAI()
   }
@@ -14,6 +20,7 @@ extension Reader {
     guard aiHost == nil else { return }
     let chat = aiChat ?? ReaderChat(reader: self, connections: .shared)
     aiChat = chat
+    chat.refreshContext()
     let host = NSHostingView(rootView: ReaderAISidebar(chat: chat) { [weak self] in self?.closeAI() })
     host.sizingOptions = []
     host.translatesAutoresizingMaskIntoConstraints = false
@@ -75,6 +82,14 @@ extension Reader {
     (window as? WorkspaceWindow)?.workspaceTabs.refresh()
   }
 
+  func askAboutSelection(_ selection: PDFSelection) {
+    do {
+      let source = try AIPageContext.selectionSource(selection, in: pdf)
+      showAI()
+      aiChat?.attach(source)
+    } catch { alert(error) }
+  }
+
   func attachArea(_ page: PDFPage, region: CGRect, action: ReaderChat.Action?) {
     do {
       let image = try Self.pagePNG(page, box: canvas.displayBox, region: region)
@@ -90,20 +105,24 @@ typealias ReaderChat = AIChat
 
 extension AIChat {
   convenience init(reader: Reader, connections: AIConnections) {
+    let pages = AIPageContext(current: { [weak reader] in
+      guard let reader, let page = reader.canvas.currentPage else { return 1 }
+      return reader.pdf.index(for: page) + 1
+    }, count: { [weak reader] in reader?.pdf.pageCount ?? 0 },
+    selectArea: { [weak reader] in reader?.startArea() },
+    load: { [weak reader] first, last in
+      guard let doc = reader?.pdf, let box = reader?.canvas.displayBox else { throw CancellationError() }
+      let source = try await AIPageContext.pageSource(doc, box: box, first: first, last: last)
+      guard reader?.pdf === doc else { throw AIError("The document changed. Reselect your pages.") }
+      return source
+    })
     self.init(connections: connections, directory: reader.store.folder.appendingPathComponent("AI Chats"),
               key: reader.url.standardizedFileURL.path,
               canSave: { [weak reader] in reader?.pdf.isEncrypted == false },
-              pages: AIPageContext(current: { [weak reader] in
-                guard let reader, let page = reader.canvas.currentPage else { return 1 }
-                return reader.pdf.index(for: page) + 1
-              }, count: { [weak reader] in reader?.pdf.pageCount ?? 0 },
-              selectArea: { [weak reader] in reader?.startArea() },
-              load: { [weak reader] first, last in
-                guard let doc = reader?.pdf, let box = reader?.canvas.displayBox else { throw CancellationError() }
-                let source = try await AIPageContext.pageSource(doc, box: box, first: first, last: last)
-                guard reader?.pdf === doc else { throw AIError("The document changed. Reselect your pages.") }
-                return source
-              }),
+              pages: pages, automatic: { [weak reader] in
+                guard let reader else { throw CancellationError() }
+                return try await pages.currentSource(title: FileRow.displayTitle(reader.entry.name))
+              },
               jump: { [weak reader] locator in
                 guard let reader, let number = Int(locator), let page = reader.pdf.page(at: number - 1) else { return }
                 reader.visit { reader.showPage(page) }

@@ -343,6 +343,12 @@ private final class MarkHoverView: NSView {
     }
     if target != nil {
       append(editorActions())
+    } else {
+      append(MarkupButton("Ask AI", image: toolSymbol("sparkles"), width: nil, height: 30, showsTitle: true) { [weak self] _ in
+        guard let self, let selection = heldSelection else { return }
+        dismiss()
+        reader.askAboutSelection(selection)
+      })
     }
     return rows
   }

@@ -140,6 +140,8 @@ struct WorkspaceTabActions: View {
         }.foregroundStyle(reader.activeArea != nil ? Color.accentColor : Color.primary)
         control("sparkles", label: "Ask AI") { reader.toggleAI() }
           .foregroundStyle(reader.aiHost == nil ? Color.primary : Color.accentColor)
+      } else if let epub = strip.workspace?.epub {
+        EPUBAskButton(reader: epub)
       }
       control(colorScheme == .dark ? "sun.max" : "moon",
               label: colorScheme == .dark ? "Switch to light mode" : "Switch to dark mode") {
@@ -185,4 +187,15 @@ private struct WindowDragArea: NSViewRepresentable {
   }
   func makeNSView(context: Context) -> DragView { DragView() }
   func updateNSView(_ view: DragView, context: Context) {}
+}
+
+private struct EPUBAskButton: View {
+  @ObservedObject var reader: EPUBReader
+
+  var body: some View {
+    Button { reader.askingAI.toggle() } label: {
+      Image(systemName: "sparkles").frame(width: 28, height: 28).contentShape(Rectangle())
+    }.help("Ask AI").accessibilityLabel("Ask AI")
+      .foregroundStyle(reader.askingAI ? Color.accentColor : Color.primary)
+  }
 }
