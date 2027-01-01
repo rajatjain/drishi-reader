@@ -40,12 +40,16 @@ Open a local EPUB from Finder, Open File (⌘O), or Home. EPUB and PDF documents
 
 Click **Ask AI** (sparkles) in the document toolbar. Choose an installed Codex connection on first use or in **Settings → AI**. Both connections use ChatGPT sign-in. Run `codex login` in Terminal if needed. Use **Details → Locate** for a trusted executable outside the usual paths. Claude Code detection is informational only. There is no automatic fallback to another connection or an API key.
 
+Select PDF text and click **Ask AI** beside the annotation tools to attach the passage and its page number. Press Return to send or Shift-Return for a new line. Three backticks open a code block where Return inserts a line break. Type three more backticks to exit or press ⌘Return to send from inside the block. Surround inline code with single backticks.
+
+Choose **Brief** or **Detailed** beside Send or in AI Settings. The app remembers the choice for questions and summaries. Extract Text always requests the full transcription.
+
 A new chat automatically uses the current PDF page or the visible part of an EPUB. Selecting PDF text, a rectangle or EPUB text limits the context to that selection. Click the compact title above the question to preview the source. The page follows navigation until the first question or quick action. Follow-ups keep that snapshot. Attaching another source starts a fresh chat. Opening the panel alone sends no article or page to the AI provider.
 
 Drag the left edge of Ask AI to resize it. The app remembers your preferred width. Double-click the divider to restore automatic sizing. While Ask AI is open, **Fit Page** shows one page at a time. Closing Ask AI or leaving Fit Page restores your chosen scrolling layout.
 
 - Attach the current page, a range of up to 100 pages, a selected rectangle or a clipboard image. Click an attachment to preview it or × to remove it. Page attachments use embedded text where available and PNGs for textless pages. Select an area for diagrams or poor text layers. The combined request limit is 20 images, 32 MiB of image data and 500,000 bytes of text including history and formatting. Models may impose smaller limits.
-- **Summarise** and **Extract Text** in the camera selection palette send that rectangle immediately after setup. **Ask AI** just attaches it. From the sidebar, quick actions or a question (⌘Return) use all pinned attachments. Click a response's source to return to the first page of that source.
+- **Summarise** and **Extract Text** in the camera selection palette send that rectangle immediately after setup. **Ask AI** just attaches it. From the sidebar, quick actions or a question (Return) use all pinned attachments. Click a response's source to return to the first page of that source.
 - The connection menu changes the current chat. A switch can include full history, edited local excerpts, or attachments only. Earlier turns remain visible locally. The selected sharing boundary also applies to follow-ups. Start a new chat for unrelated questions. Removing attachments does not remove text already quoted in chat.
 - Drishi stores chats and pinned snapshots locally in **AI Chats** in the app support directory, keyed by file path. These files are unencrypted and separate from the PDF and Drive sync. Use the history menu to reopen or delete a chat. Encrypted PDFs use temporary chats. Closing the panel does not cancel an active request. Use **Stop** to cancel.
 
