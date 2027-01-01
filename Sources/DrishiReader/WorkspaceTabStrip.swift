@@ -128,13 +128,15 @@ struct WorkspaceTabActions: View {
           Menu {
             Button("Copy Page as Image", systemImage: "doc.on.doc") { reader.capturePage() }
             Button("Save Page as PNG…", systemImage: "square.and.arrow.down") { reader.capturePage(save: true) }
-            Divider()
-            Button("Select Area…", systemImage: "rectangle.dashed") { reader.startArea() }
           } label: {
             Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
               .frame(width: 18, height: 28).contentShape(Rectangle())
           }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .help("Screenshot options").accessibilityLabel("Screenshot options")
+        }
+        control("rectangle.dashed", label: reader.activeArea == nil ? "Select Area" : "Cancel Area Selection") {
+          if reader.activeArea == nil { reader.startArea() }
+          else { reader.endArea() }
         }.foregroundStyle(reader.activeArea != nil ? Color.accentColor : Color.primary)
         control("sparkles", label: "Ask AI") { reader.toggleAI() }
           .foregroundStyle(reader.aiHost == nil ? Color.primary : Color.accentColor)
