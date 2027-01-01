@@ -1,6 +1,6 @@
 import SwiftUI
 
-private final class SidebarBackground: NSVisualEffectView {
+final class SidebarBackground: NSVisualEffectView {
   private var paletteName = defaults.string(forKey: "palette") ?? "system"
   private var materialName = defaults.string(forKey: "material") ?? "Follow macOS"
 

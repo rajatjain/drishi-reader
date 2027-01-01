@@ -14,7 +14,7 @@ extension Reader {
     guard aiHost == nil else { return }
     let chat = aiChat ?? ReaderChat(reader: self, connections: .shared)
     aiChat = chat
-    let host = NSHostingView(rootView: AISidebar(chat: chat) { [weak self] in self?.closeAI() })
+    let host = NSHostingView(rootView: ReaderAISidebar(chat: chat) { [weak self] in self?.closeAI() })
     host.sizingOptions = []
     host.translatesAutoresizingMaskIntoConstraints = false
     readingPane.addSubview(host)
@@ -108,5 +108,48 @@ extension AIChat {
                 guard let reader, let number = Int(locator), let page = reader.pdf.page(at: number - 1) else { return }
                 reader.visit { reader.showPage(page) }
               })
+  }
+}
+
+struct ReaderAISidebar: View {
+  let chat: AIChat
+  let close: () -> Void
+
+  var body: some View {
+    AISidebar(chat: chat, close: close).modifier(ReaderAIStyle(sidebar: true))
+  }
+}
+
+struct ReaderAIStyle: ViewModifier {
+  var sidebar = false
+  @AppStorage("material") private var material = "Follow macOS"
+  @AppStorage("palette") private var palette = "system"
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.accessibilityReduceTransparency) private var reduced
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  func body(content: Content) -> some View {
+    let selected = palettes[palette]
+    let index = scheme == .dark ? 1 : 0
+    let glass = material != "Regular" && !reduced && contrast != .increased
+    content.aiTheme(accent: selected.map { Color(nsColor: color($0.accent[index])) } ?? .accentColor,
+                    surface: selected.map { Color(nsColor: color($0.surface[index])) } ?? Color(nsColor: .windowBackgroundColor),
+                    glass: glass)
+      .background {
+        if sidebar {
+          ReaderAIBackdrop(palette: palette, material: glass ? material : "Regular").allowsHitTesting(false)
+        }
+      }
+  }
+}
+
+private struct ReaderAIBackdrop: NSViewRepresentable {
+  let palette: String
+  let material: String
+
+  func makeNSView(context: Context) -> SidebarBackground { SidebarBackground(content: NSView()) }
+
+  func updateNSView(_ view: SidebarBackground, context: Context) {
+    view.applyAppearance(palette: palette, material: material)
   }
 }

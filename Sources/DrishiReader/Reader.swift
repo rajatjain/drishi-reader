@@ -42,7 +42,7 @@ final class Reader: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     return board.setData(data, forType: .png)
   }
   weak var captureNotice: NSView?
-  var aiHost: NSHostingView<AISidebar>?
+  var aiHost: NSHostingView<ReaderAISidebar>?
   weak var aiDivider: AISidebarDivider?
   var aiChat: ReaderChat?
   let markupColors: MarkupColors
